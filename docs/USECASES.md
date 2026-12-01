@@ -94,6 +94,20 @@ $env:SERVE_USECASES = "churn,fraud,forecast,recsys"
 
 Thay `fraud` bằng `forecast` hoặc `recsys`. Nếu chưa `pip install -e .` thì đặt `$env:PYTHONPATH = ".;src"`.
 
+### Docker (đã kiểm tra 2026-12-01)
+
+```powershell
+docker compose build api
+docker compose --profile train run --rm trainer sh -c "python -m usecases.fraud.train && python -m mlops.registry.promote fraud --stage gate1 && python -m mlops.registry.promote fraud --stage bootstrap"
+# đặt SERVE_USECASES=churn,fraud,forecast,recsys trong .env rồi:
+docker compose up -d --no-deps api
+```
+
+Đã chạy cho cả fraud, forecast, recsys trong container (Python 3.12, MLflow trên Postgres, artifact ở volume chung):
+data check pass, metric khớp lần chạy local (XGBoost lệch ở chữ số thập phân thứ 3-4), Gate 1 và bootstrap đều ACCEPTED,
+API trong container trả kết quả cho `/predict/churn|fraud|forecast|recsys`, `/admin/reload` nạp lại cả 4 model,
+`/metrics` có `model_version_info` cho từng model.
+
 ## Thay đổi platform để thêm use case (Stage K)
 
 Thêm use case không cần sửa code platform nữa; mỗi use case chỉ cần các file sau trong `usecases/<tên>/`:
