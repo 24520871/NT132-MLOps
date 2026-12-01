@@ -37,13 +37,23 @@ Dữ liệu giả chỉ dùng trong `tests/` (fixture nhỏ trong bộ nhớ / f
 - **Dataset**: Kaggle "Store Item Demand Forecasting Challenge" (`demand-forecasting-kernels-only`), file `train.csv`:
   913,000 dòng, 5 năm (2013-01-01 .. 2017-12-31), 10 cửa hàng x 50 mặt hàng, cột `date, store, item, sales`.
   - Cần login Kaggle nên **người dùng tự tải**, đổi tên thành `data/raw/store_item_demand_train.csv` (không commit).
-  - **Trạng thái: chưa có file -> chưa train trên dữ liệu thật**; code và test (fixture) đã chạy được.
+  - Đã có file (do người dùng cung cấp 2026-12-01), data check pass: 913,000 dòng.
 - **Xử lý**: `date` giữ dạng `YYYY-MM-DD`; feature lịch (năm, tháng, ngày, thứ, ngày trong năm, tuần, cuối tuần) được tính **bên trong pipeline**, nên API chỉ cần `date, store, item`. Chia theo thời gian: **90 ngày cuối làm test**, không xáo trộn (không lộ dữ liệu tương lai).
 - **Model** (cả hai học trên `log1p(sales)` rồi `expm1`, nên hiệu ứng là nhân: cửa hàng x mặt hàng x thứ x tháng):
   - Ridge: one-hot store/item/thứ/tháng + xu hướng năm.
   - XGBoost Regressor: 500 cây, depth 8, feature lịch + store/item dạng số.
 - **Metric**: MAE, RMSE (chọn model), sMAPE (metric của cuộc thi Kaggle), R^2.
-- **Gate 1 (đề xuất, chốt lại sau khi train thật)**: `max_mae 10`, `max_rmse 13`, RMSE không cao hơn production.
+- **Kết quả thật (test = 90 ngày cuối, 2017-10-03 .. 2017-12-31, 45,000 dòng; doanh số trung bình khoảng 56/ngày)**:
+
+  | Model | MAE | RMSE | sMAPE (%) | R^2 |
+  |---|---|---|---|---|
+  | **ridge (chọn)** | **5.8445** | **7.5607** | 12.2959 | 0.9294 |
+  | xgboost | 5.8559 | 7.6052 | 12.3630 | 0.9285 |
+
+  Hai model gần như ngang nhau: dữ liệu này chủ yếu là cửa hàng x mặt hàng x thứ x tháng nhân với nhau,
+  nên Ridge trên log đã bắt đủ; XGBoost không có thêm lag nên không vượt được.
+- **Gate 1 (đề xuất)**: `max_mae 10`, `max_rmse 13`, RMSE không cao hơn production. Model thật đạt dư
+  khá xa; nhóm có thể siết lại (ví dụ `max_rmse 9`) khi chốt.
 - Lưu ý: model không dùng lag (doanh số các ngày trước) để API đơn giản, chỉ cần ngày/cửa hàng/mặt hàng; đổi lại độ chính xác thấp hơn các lời giải top Kaggle.
 
 ## Recsys — gợi ý phim
