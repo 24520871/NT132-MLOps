@@ -29,7 +29,7 @@ class Metrics:
             "model_version_info", "1 for the model version currently served", ["model", "version"],
             registry=self.registry,
         )
-        self._served: tuple[str, str] | None = None
+        self._served: dict[str, str] = {}  # model name -> version currently served
 
     def observe_request(self, endpoint: str, status: int, seconds: float) -> None:
         self.requests.labels(endpoint=endpoint, status=str(status)).inc()
@@ -40,13 +40,14 @@ class Metrics:
         self.probability.observe(probability)
 
     def set_model(self, model: str, version: str) -> None:
-        """Mark `version` as the served one and drop the previous version's series."""
-        if self._served == (model, version):
+        """Mark `version` as the served one for `model` and drop that model's previous version series."""
+        previous = self._served.get(model)
+        if previous == version:
             return
-        if self._served is not None:
-            self.model_info.remove(*self._served)
+        if previous is not None:
+            self.model_info.remove(model, previous)
         self.model_info.labels(model=model, version=version).set(1)
-        self._served = (model, version)
+        self._served[model] = version
 
     def render(self) -> bytes:
         return generate_latest(self.registry)
