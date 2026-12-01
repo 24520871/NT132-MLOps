@@ -1,6 +1,8 @@
 # Convenience targets (need GNU make; on plain Windows copy the commands from docs/DEVELOPMENT.md)
 PY = .venv/Scripts/python
-.PHONY: setup bootstrap train promote serve mlflow-ui test drift
+# Use case: churn, fraud, forecast, recsys  (e.g. make train UC=fraud)
+UC ?= churn
+.PHONY: setup bootstrap bootstrap-first train promote serve mlflow-ui test drift
 
 setup:
 	python -m venv .venv
@@ -11,12 +13,17 @@ setup:
 bootstrap: train promote
 
 train:
-	$(PY) -m usecases.churn.train
+	$(PY) -m usecases.$(UC).train
 
 promote:
-	$(PY) -m mlops.registry.promote churn --stage gate1
-	$(PY) -m mlops.registry.promote churn --stage gate2
-	$(PY) -m mlops.registry.promote churn --stage promote
+	$(PY) -m mlops.registry.promote $(UC) --stage gate1
+	$(PY) -m mlops.registry.promote $(UC) --stage gate2
+	$(PY) -m mlops.registry.promote $(UC) --stage promote
+
+# First production model of a use case (no production baseline yet)
+bootstrap-first:
+	$(PY) -m mlops.registry.promote $(UC) --stage gate1
+	$(PY) -m mlops.registry.promote $(UC) --stage bootstrap
 
 serve:
 	$(PY) -m uvicorn mlops.serving.app:app --port 8000

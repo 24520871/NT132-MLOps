@@ -1,6 +1,7 @@
 """Command-line data quality gate used before training."""
 import argparse
 import csv
+import importlib
 import json
 import logging
 import sys
@@ -38,16 +39,46 @@ def _duplicate_headers(path: Path) -> list[str]:
     return sorted({name for name in header if header.count(name) > 1})
 
 
-def validate_dataset(usecase: str) -> ValidationResult:
-    """Validate the configured dataset using the use-case's existing loader/schema."""
+def _validate_usecase(usecase: str) -> ValidationResult:
+    """Any non-churn use case: its own load_data() cleans + validates, split_data() must succeed."""
     checks: list[str] = []
     dataset = "configured dataset"
     rows: int | None = None
     columns: int | None = None
     try:
-        if usecase != "churn":
-            raise ValueError(f"Data validation is implemented only for use case 'churn', got '{usecase}'.")
+        data_module = importlib.import_module(f"usecases.{usecase}.data")
+        cfg = load_config(usecase)
+        dataset = Path(cfg["data"]["path"]).name
+        checks.append("dataset path exists")
+        dataset = ingest.locate(cfg["data"]).name
+        checks.append("data loads, cleans and matches the use-case schema")
+        frame = data_module.load_data(cfg)
+        rows, columns = frame.shape
+        checks.append("train/test split succeeds with non-empty parts")
+        X_train, X_test, _, _ = data_module.split_data(frame, cfg)
+        if len(X_train) == 0 or len(X_test) == 0:
+            raise DataValidationError(["train/test split produced an empty part"])
+        return ValidationResult(True, dataset, rows, columns, checks, [])
+    except FileNotFoundError as exc:
+        logger.warning("Dataset validation failed for %s: %s", dataset, exc)
+        return ValidationResult(False, dataset, rows, columns, checks, [str(exc)])
+    except ModuleNotFoundError as exc:
+        return ValidationResult(False, dataset, rows, columns, checks, [f"unknown use case '{usecase}': {exc}"])
+    except (OSError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError,
+            ValueError, KeyError) as exc:
+        logger.warning("Dataset validation failed for %s: %s", dataset, exc)
+        return ValidationResult(False, dataset, rows, columns, checks, [str(exc)])
 
+
+def validate_dataset(usecase: str) -> ValidationResult:
+    """Validate the configured dataset using the use-case's existing loader/schema."""
+    if usecase != "churn":
+        return _validate_usecase(usecase)
+    checks: list[str] = []
+    dataset = "configured dataset"
+    rows: int | None = None
+    columns: int | None = None
+    try:
         cfg = load_config(usecase)
         dataset = Path(cfg["data"]["path"]).name
         checks.append("dataset path exists")
@@ -109,7 +140,7 @@ def validate_dataset(usecase: str) -> ValidationResult:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run validation and return a process status suitable for Airflow BashOperator."""
     parser = argparse.ArgumentParser(description="Validate a configured training dataset.")
-    parser.add_argument("usecase", help="configured use case (currently: churn)")
+    parser.add_argument("usecase", help="configured use case: churn, fraud, forecast or recsys")
     args = parser.parse_args(argv)
     result = validate_dataset(args.usecase)
     print(json.dumps(asdict(result), ensure_ascii=False, indent=2))

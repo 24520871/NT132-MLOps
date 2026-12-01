@@ -1,5 +1,6 @@
 """Run Gate 1, Gate 2, and the guarded MLflow alias promotion as separate stages."""
 import argparse
+import importlib
 import json
 import logging
 import math
@@ -14,10 +15,9 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from mlops.config import load_config, tracking_uri
-from mlops.training.quality_gate import GateDecision, evaluate_gate
+from mlops.training.evaluate import task_of
+from mlops.training.quality_gate import UNIT_METRICS, GateDecision, evaluate_gate, required_metrics
 from mlops.training.staging_check import evaluate_gate2
-from usecases.churn import data as churn_data
-from usecases.churn.schema import FEATURE_COLUMNS
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,8 @@ GATE_REASONS_TAG = "gate_reasons"
 GATE2_REASONS_TAG = "gate2_reasons"
 GATE2_BASELINE_TAG = "gate2_production_version"
 GATE2_OBSERVATIONS_TAG = "gate2_observations"
+BOOTSTRAP_TAG = "bootstrap"
+BOOTSTRAP_REASONS_TAG = "bootstrap_reasons"
 
 
 class NoCandidateError(RuntimeError):
@@ -79,7 +81,7 @@ def _metric_failures(
         value = metrics.get(name)
         if not isinstance(value, Real) or isinstance(value, bool) or not math.isfinite(value):
             failures.append(f"{label} metric '{name}' is missing or invalid")
-        elif not 0.0 <= float(value) <= 1.0:
+        elif name in UNIT_METRICS and not 0.0 <= float(value) <= 1.0:
             failures.append(f"{label} metric '{name}' must be between 0 and 1, got {value}")
     return failures
 
@@ -149,13 +151,14 @@ def gate1_candidate(model_name: str, gate_cfg: dict) -> PromotionResult:
         )
 
     production = _version_by_alias(client, model_name, PRODUCTION)
+    candidate_required, production_required = required_metrics(gate_cfg)
     candidate_metrics, failures = _version_metrics(
-        client, candidate, ("auc", "recall"), "candidate"
+        client, candidate, candidate_required, "candidate"
     )
     production_metrics: dict[str, float] | None = None
     if production is not None:
         production_metrics, production_failures = _version_metrics(
-            client, production, ("auc",), "production"
+            client, production, production_required, "production"
         )
         failures.extend(production_failures)
 
@@ -231,10 +234,22 @@ def _tag_gate2(
         raise RegistryOperationError(f"Could not record Gate 2 result for v{version}: {exc}") from exc
 
 
+def _usecase_modules(name: str):
+    """(data module, schema module) of a use case; both follow the shared use-case interface."""
+    return (
+        importlib.import_module(f"usecases.{name}.data"),
+        importlib.import_module(f"usecases.{name}.schema"),
+    )
+
+
 def gate2_staging(cfg: dict) -> PromotionResult:
     """Run objective checks on the staged model; compare and latency are informational."""
-    if cfg.get("name") != "churn":
-        raise RegistryOperationError("Gate 2 currently supports only the configured churn use case")
+    try:
+        data_module, schema_module = _usecase_modules(cfg["name"])
+    except (KeyError, ImportError) as exc:
+        raise RegistryOperationError(
+            f"Gate 2 cannot load the use case for config {cfg.get('name')!r}: {exc}"
+        ) from exc
 
     client = _client()
     model_name = cfg["model_name"]
@@ -254,8 +269,8 @@ def gate2_staging(cfg: dict) -> PromotionResult:
         production_model = _load_sklearn_model(model_name, str(production.version))
         staged_signature = _signature_fields(model_name, str(staged.version))
         production_signature = _signature_fields(model_name, str(production.version))
-        frame = churn_data.load_data(cfg)
-        _, held_out, _, _ = churn_data.split_data(frame, cfg)
+        frame = data_module.load_data(cfg)
+        _, held_out, _, _ = data_module.split_data(frame, cfg)
     except (OSError, ValueError, KeyError) as exc:
         decision = GateDecision(False, [f"could not prepare Gate 2 checks: {exc}"])
     else:
@@ -263,10 +278,11 @@ def gate2_staging(cfg: dict) -> PromotionResult:
             staged_model,
             production_model,
             held_out,
-            FEATURE_COLUMNS,
+            list(schema_module.FEATURE_COLUMNS),
             staged_signature,
             production_signature,
-            float(cfg["threshold"]),
+            float(cfg["threshold"]) if "threshold" in cfg else None,
+            task_of(cfg),
         )
         decision = GateDecision(result.passed, result.reasons)
         observations = result.observations
@@ -367,12 +383,83 @@ def promote_staging(model_name: str) -> PromotionResult:
     return PromotionResult("promote", decision, str(staged.version), str(production.version))
 
 
+def bootstrap_production(cfg: dict) -> PromotionResult:
+    """Make the first production version of a use case that has none (explicit, opt-in).
+
+    Gate 2 needs a production baseline, so a new use case cannot reach production through it.
+    This stage only runs when no `production` alias exists, requires an accepted Gate 1 on the
+    staged version, and applies the Gate 2 objective checks (signature, load, valid predictions on
+    the held-out split) to that model alone. The version is tagged `bootstrap=first_production`.
+    Every later model goes through the normal gate1 -> gate2 -> promote flow.
+    """
+    client = _client()
+    model_name = cfg["model_name"]
+    production = _version_by_alias(client, model_name, PRODUCTION)
+    if production is not None:
+        decision = GateDecision(
+            False, [f"production v{production.version} already exists; use gate2 and promote instead"]
+        )
+        return PromotionResult("bootstrap", decision, str(production.version), str(production.version))
+    staged = _version_by_alias(client, model_name, STAGING)
+    if staged is None:
+        raise NoStagingError(
+            f"No '{STAGING}' version of '{model_name}'; run --stage gate1 after training first"
+        )
+    version = str(staged.version)
+    if client.get_model_version(model_name, version).tags.get(GATE1_TAG) != "accepted":
+        decision = GateDecision(False, ["staged version has no accepted Gate 1 result"])
+        return PromotionResult("bootstrap", decision, version)
+
+    try:
+        data_module, schema_module = _usecase_modules(cfg["name"])
+        mlflow.set_tracking_uri(tracking_uri())
+        model = _load_sklearn_model(model_name, version)
+        signature = _signature_fields(model_name, version)
+        frame = data_module.load_data(cfg)
+        _, held_out, _, _ = data_module.split_data(frame, cfg)
+    except (OSError, ValueError, KeyError, ImportError) as exc:
+        decision, observations = GateDecision(False, [f"could not prepare bootstrap checks: {exc}"]), {}
+    else:
+        result = evaluate_gate2(
+            model,
+            model,
+            held_out,
+            list(schema_module.FEATURE_COLUMNS),
+            signature,
+            signature,
+            float(cfg["threshold"]) if "threshold" in cfg else None,
+            task_of(cfg),
+        )
+        decision = GateDecision(result.passed, result.reasons)
+        observations = result.observations
+
+    if _version_by_alias(client, model_name, PRODUCTION) is not None:
+        decision = GateDecision(False, ["a production version appeared during bootstrap; nothing changed"])
+    try:
+        client.set_model_version_tag(
+            model_name, version, BOOTSTRAP_REASONS_TAG, "; ".join(decision.reasons)
+        )
+        if decision.accepted:
+            client.set_registered_model_alias(model_name, PRODUCTION, version)
+            client.set_model_version_tag(model_name, version, BOOTSTRAP_TAG, "first_production")
+            client.delete_registered_model_alias(model_name, STAGING)
+    except MlflowException as exc:
+        raise RegistryOperationError(f"Bootstrap of '{model_name}' v{version} failed: {exc}") from exc
+    if decision.accepted:
+        log.info("Bootstrapped %s v%s as the first production model", model_name, version)
+    else:
+        log.warning("Bootstrap rejected %s v%s: %s", model_name, version, decision.summary())
+    return PromotionResult("bootstrap", decision, version, None, observations)
+
+
 def _run_stage(usecase: str, stage: str) -> PromotionResult:
     cfg = load_config(usecase)
     if stage == "gate1":
         return gate1_candidate(cfg["model_name"], cfg["gate"])
     if stage == "gate2":
         return gate2_staging(cfg)
+    if stage == "bootstrap":
+        return bootstrap_production(cfg)
     return promote_staging(cfg["model_name"])
 
 
@@ -381,9 +468,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("usecase", help="e.g. churn")
     parser.add_argument(
         "--stage",
-        choices=("gate1", "gate2", "promote"),
+        choices=("gate1", "gate2", "promote", "bootstrap"),
         default="promote",
-        help="gate1 evaluates candidate into staging; gate2 validates staging; promote updates aliases",
+        help="gate1 evaluates candidate into staging; gate2 validates staging; promote updates aliases; "
+        "bootstrap makes the first production version of a use case that has none",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")

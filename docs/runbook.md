@@ -200,8 +200,10 @@ Rejected gates leave the production alias unchanged. CLI exit codes are 0 for ac
 gate rejection, and 2 for missing registry state or an operational/configuration error.
 
 Gate 2 deliberately requires a production baseline, so a registry with no production model cannot
-bootstrap its first production version through this flow yet. Provisioning that initial baseline
-needs a separately agreed procedure. The Airflow training DAG orders data validation, training,
+reach production through gate2/promote. For a use case's first production version run
+`python -m mlops.registry.promote <usecase> --stage bootstrap` after Gate 1: it refuses when a
+production alias exists, requires an accepted Gate 1, applies the Gate 2 objective checks to the
+staged model alone, and tags the version `bootstrap=first_production`. The Airflow training DAG orders data validation, training,
 Gate 1, Gate 2, guarded promotion, and API reload; a rejected gate skips downstream tasks. DAG import
 and task behavior should be verified separately from a live training/retraining run.
 

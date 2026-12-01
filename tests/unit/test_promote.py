@@ -31,6 +31,15 @@ def _client_with_metrics(metrics_by_run):
     return client
 
 
+def _patch_usecase(monkeypatch, features):
+    data_module = SimpleNamespace(
+        load_data=lambda _cfg: pd.DataFrame(),
+        split_data=lambda _frame, _cfg: (None, features, None, None),
+    )
+    schema_module = SimpleNamespace(FEATURE_COLUMNS=FEATURE_COLUMNS)
+    monkeypatch.setattr(promote, "_usecase_modules", lambda _name: (data_module, schema_module))
+
+
 def _patch_aliases(monkeypatch, aliases):
     monkeypatch.setattr(
         promote,
@@ -116,10 +125,7 @@ def test_gate2_does_not_gate_on_logged_metrics(monkeypatch):
     features = pd.DataFrame(np.zeros((4, len(FEATURE_COLUMNS))), columns=FEATURE_COLUMNS)
     monkeypatch.setattr(promote, "_load_sklearn_model", lambda _name, _version: ProbabilityModel())
     monkeypatch.setattr(promote, "_signature_fields", lambda _name, _version: FEATURE_COLUMNS)
-    monkeypatch.setattr(promote.churn_data, "load_data", lambda _cfg: pd.DataFrame())
-    monkeypatch.setattr(
-        promote.churn_data, "split_data", lambda _frame, _cfg: (None, features, None, None)
-    )
+    _patch_usecase(monkeypatch, features)
 
     result = promote.gate2_staging(
         {"name": "churn", "model_name": "churn", "threshold": 0.5}
@@ -140,12 +146,7 @@ def test_gate2_accepts_objective_checks_and_records_informational_results(monkey
     _patch_aliases(monkeypatch, aliases)
     monkeypatch.setattr(promote, "_load_sklearn_model", lambda _name, _version: ProbabilityModel())
     monkeypatch.setattr(promote, "_signature_fields", lambda _name, _version: FEATURE_COLUMNS)
-    monkeypatch.setattr(promote.churn_data, "load_data", lambda _cfg: pd.DataFrame())
-    monkeypatch.setattr(
-        promote.churn_data,
-        "split_data",
-        lambda _frame, _cfg: (None, features, None, None),
-    )
+    _patch_usecase(monkeypatch, features)
 
     result = promote.gate2_staging(
         {"name": "churn", "model_name": "churn", "threshold": 0.5}

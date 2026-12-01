@@ -1,1 +1,36 @@
-# TODO (Stage K): recsys dataset path, params, gate thresholds
+name: recsys
+model_name: recsys           # MLflow registered model name
+experiment: recsys
+task: ranking
+
+data:
+  path: data/raw/movielens/ratings.csv        # relative to project root; not committed
+  items_path: data/raw/movielens/movies.csv   # movie titles, shown in API responses
+  # MovieLens "ml-latest-small" (GroupLens): 100,836 ratings, 610 users, 9,742 movies.
+  source: https://files.grouplens.org/datasets/movielens/ml-latest-small.zip
+
+split:
+  test_size: 0.2             # random 80/20 over ratings, stratified by user (every user in both parts)
+  seed: 42
+  min_user_ratings: 5        # users with fewer ratings are dropped before splitting
+
+ranking:
+  k: 10                      # evaluate the top-10 list
+  relevance_threshold: 4.0   # a held-out rating >= 4 counts as a relevant (liked) movie
+  user_col: userId
+  item_col: movieId
+
+selection:
+  metric: precision_at_k
+  mode: max
+
+models:
+  popularity:                # same "most liked" list for everyone (minus movies already rated)
+    min_rating: 4.0
+  svd:                       # PureSVD: truncated SVD of the user x movie rating matrix
+    n_components: 50
+    min_rating: 4.0          # used only for the cold-start popularity fallback
+
+gate:                        # proposals, to be confirmed by the team
+  min_precision_at_k: 0.10
+  max_precision_at_k_drop_vs_production: 0.0

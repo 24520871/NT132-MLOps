@@ -5,7 +5,7 @@ from mlops.training.evaluate import evaluate_classifier
 
 def test_perfect_predictions():
     m, cm = evaluate_classifier([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9])
-    assert m == {"auc": 1.0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
+    assert m == {"auc": 1.0, "pr_auc": 1.0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
     assert cm == {"tn": 2, "fp": 0, "fn": 0, "tp": 2}
 
 

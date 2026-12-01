@@ -47,3 +47,12 @@ def test_instances_do_not_share_a_registry():
     a, b = Metrics(), Metrics()
     a.observe_request("/health", 200, 0.001)
     assert not any(k[0] == "api_requests_total" for k in samples(b))
+
+
+def test_model_version_info_is_tracked_per_model():
+    m = Metrics()
+    m.set_model("churn", "1")
+    m.set_model("fraud", "3")
+    m.set_model("churn", "2")
+    served = {(dict(k[1])["model"], dict(k[1])["version"]) for k in samples(m) if k[0] == "model_version_info"}
+    assert served == {("churn", "2"), ("fraud", "3")}
