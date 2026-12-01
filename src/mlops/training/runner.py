@@ -87,3 +87,35 @@ def run_training(
         mlflow.set_tag("selected", "true")
     version = register_candidate(cfg["model_name"], run_id)
     return TrainingResult(best, run_id, version, metrics, {n: m for n, (_, m) in runs.items()})
+
+
+def train_usecase(usecase: str) -> TrainingResult:
+    """Shared `python -m usecases.<name>.train` body: load -> split -> build models -> run_training.
+
+    Uses the use-case interface: data.load_data(cfg), data.split_data(df, cfg),
+    model.build_models(cfg, y_train).
+    """
+    import importlib
+
+    from mlops.config import load_config
+    from mlops.data.ingest import file_sha256, locate
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    data = importlib.import_module(f"usecases.{usecase}.data")
+    model = importlib.import_module(f"usecases.{usecase}.model")
+    cfg = load_config(usecase)
+    df = data.load_data(cfg)
+    X_train, X_test, y_train, y_test = data.split_data(df, cfg)
+    result = run_training(
+        cfg,
+        model.build_models(cfg, y_train),
+        X_train,
+        X_test,
+        y_train,
+        y_test,
+        data_sha256=file_sha256(locate(cfg["data"])),
+    )
+    m = {k: round(v, 4) for k, v in result.metrics.items()}
+    print(f"best={result.best_model} registered '{cfg['model_name']}' v{result.version} as candidate {m}")
+    print(f"run_id={result.run_id}")
+    return result
