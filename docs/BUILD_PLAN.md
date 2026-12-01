@@ -141,7 +141,12 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [ ] `cd.yml`: build + push to ECR, deploy to EC2 (SSM or SSH). Prefer GitHub OIDC -> IAM role over long-lived keys; the user adds any repo secrets themselves.
 
 ## Stage K — Remaining use cases
-- [ ] Fraud (e.g. Kaggle credit-card fraud; PR-AUC/recall), Forecast (e.g. Rossmann / store-item demand; MAE/RMSE), Recsys (e.g. MovieLens; precision@k). Each only implements the use-case interface (+ its own request schema); no platform changes should be needed — if they are, fix the abstraction. The user supplies/approves each dataset.
+Datasets, models and real results: `docs/USECASES.md`.
+- [x] Fraud: ULB credit-card fraud (OpenML 1597 = Kaggle mlg-ulb, `data/raw/creditcard.csv`); logreg vs XGBoost, selected by PR-AUC; trained on real data, `fraud` v1 bootstrapped to production locally.
+- [ ] Forecast: Kaggle Store Item Demand (`data/raw/store_item_demand_train.csv`, user downloads, needs Kaggle login); log-target Ridge vs XGBoost, last 90 days held out, RMSE/MAE/sMAPE. Code + tests done; **real training waits for the CSV**.
+- [x] Recsys: MovieLens ml-latest-small (`data/raw/movielens/`); popularity vs PureSVD, precision@10; trained on real data, `recsys` v1 bootstrapped to production locally.
+- [x] Abstraction fixes: task-based evaluation + configurable selection metric; generic Gate 1 rules (`min_/max_<metric>`, `*_drop/_rise_vs_production`); Gate 2, data check and API load the use case by name; per-use-case `serving.py` adapters and `SERVE_USECASES`; `promote --stage bootstrap` for a use case's first production model.
+- [ ] Not generalized yet: `churn_*` Prometheus metrics, prediction log, drift and retrain trigger stay churn-only (Stage H/I scope). Gate thresholds for the new use cases are proposals for the team to confirm.
 
 ## Stage L — Final evaluation and report
 - [ ] End-to-end demo script, API load test (latency), architecture diagram, finalize `docs/architecture.md`, `docs/runbook.md`, report/slides material. Tear down or stop AWS resources.
@@ -165,4 +170,5 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 ## Progress log
 - **M1 local MVP (Stages A–D) completed 2026-10-28**, run unattended at the user's request. At that time 43 tests passed. Real Telco data: 7,043 rows, churn 26.5 %. Results on the 20 % test split: logreg AUC 0.8415 / recall 0.7834; XGBoost AUC 0.8398 / recall 0.7754. Best (logreg) registered as `churn` v1 and promoted to `production` (gate defaults AUC>=0.80, recall>=0.60 — chosen by Claude, user has not confirmed).
 - **Stage H Drift/Replay implementation completed 2026-11-17:** 77 project tests pass. Uses SciPy because Evidently 0.7.23 imports an API removed from the project's pandas 3.1.0; Replay metrics are labeled simulated. Performance metrics are omitted unless the prediction log contains valid ground truth.
+- **Stage K implemented 2026-12-01** on `feat/stage-k-usecases`: fraud (real data: XGBoost PR-AUC 0.8807, recall 0.8367, precision 0.8723) and recsys (real data: PureSVD precision@10 0.1992 vs popularity 0.1255) trained and bootstrapped to production in the local store; forecast code/tests ready, waiting for the Kaggle CSV. First production version of a new use case uses `--stage bootstrap` (Gate 2 needs a baseline). Local note: churn v1 in this machine's `mlflow.db` points to artifacts under an old OneDrive path and cannot be loaded until churn is retrained.
 - Deviations / notes: MLflow 3.17's default skops serialization rejected our pipelines (untrusted numpy types), so models are logged with `cloudpickle` (acceptable for our own trusted store; revisit if models ever come from untrusted sources). DVC works without git (`dvc init --no-scm`). Next up: Stage E (Docker Compose) — needs Docker Desktop check first; waiting for the user's OK.
