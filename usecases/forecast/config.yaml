@@ -1,1 +1,32 @@
-# TODO (Stage K): forecast dataset path, params, gate thresholds
+name: forecast
+model_name: forecast         # MLflow registered model name
+experiment: forecast
+task: regression
+
+data:
+  path: data/raw/store_item_demand_train.csv   # relative to project root; not committed
+  # Kaggle competition "Store Item Demand Forecasting Challenge" (needs a Kaggle login): rename its
+  # train.csv to store_item_demand_train.csv. 913,000 rows: date, store (1-10), item (1-50), sales.
+  source: https://www.kaggle.com/competitions/demand-forecasting-kernels-only/data
+
+split:
+  test_days: 90              # time-based: the last 90 days are held out, never shuffled
+
+selection:
+  metric: rmse
+  mode: min
+
+models:
+  ridge:                     # on log1p(sales); one-hot store/item/weekday/month + yearly trend
+    alpha: 1.0
+  xgboost:                   # on log1p(sales); calendar + store/item as numbers
+    n_estimators: 500
+    max_depth: 8
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+
+gate:                        # proposals, to be confirmed once the real data has been trained on
+  max_mae: 10.0
+  max_rmse: 13.0
+  max_rmse_rise_vs_production: 0.0
