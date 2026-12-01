@@ -156,4 +156,4 @@ def test_unknown_usecase_fails_clearly(capsys):
     result = check.validate_dataset("unknown")
 
     assert not result.passed
-    assert "only for use case 'churn'" in result.failures[0]
+    assert "unknown use case 'unknown'" in result.failures[0]

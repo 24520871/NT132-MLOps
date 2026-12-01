@@ -1,5 +1,6 @@
 """Run Gate 1, Gate 2, and the guarded MLflow alias promotion as separate stages."""
 import argparse
+import importlib
 import json
 import logging
 import math
@@ -14,10 +15,9 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from mlops.config import load_config, tracking_uri
-from mlops.training.quality_gate import GateDecision, evaluate_gate
+from mlops.training.evaluate import task_of
+from mlops.training.quality_gate import UNIT_METRICS, GateDecision, evaluate_gate, required_metrics
 from mlops.training.staging_check import evaluate_gate2
-from usecases.churn import data as churn_data
-from usecases.churn.schema import FEATURE_COLUMNS
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def _metric_failures(
         value = metrics.get(name)
         if not isinstance(value, Real) or isinstance(value, bool) or not math.isfinite(value):
             failures.append(f"{label} metric '{name}' is missing or invalid")
-        elif not 0.0 <= float(value) <= 1.0:
+        elif name in UNIT_METRICS and not 0.0 <= float(value) <= 1.0:
             failures.append(f"{label} metric '{name}' must be between 0 and 1, got {value}")
     return failures
 
@@ -149,13 +149,14 @@ def gate1_candidate(model_name: str, gate_cfg: dict) -> PromotionResult:
         )
 
     production = _version_by_alias(client, model_name, PRODUCTION)
+    candidate_required, production_required = required_metrics(gate_cfg)
     candidate_metrics, failures = _version_metrics(
-        client, candidate, ("auc", "recall"), "candidate"
+        client, candidate, candidate_required, "candidate"
     )
     production_metrics: dict[str, float] | None = None
     if production is not None:
         production_metrics, production_failures = _version_metrics(
-            client, production, ("auc",), "production"
+            client, production, production_required, "production"
         )
         failures.extend(production_failures)
 
@@ -231,10 +232,22 @@ def _tag_gate2(
         raise RegistryOperationError(f"Could not record Gate 2 result for v{version}: {exc}") from exc
 
 
+def _usecase_modules(name: str):
+    """(data module, schema module) of a use case; both follow the shared use-case interface."""
+    return (
+        importlib.import_module(f"usecases.{name}.data"),
+        importlib.import_module(f"usecases.{name}.schema"),
+    )
+
+
 def gate2_staging(cfg: dict) -> PromotionResult:
     """Run objective checks on the staged model; compare and latency are informational."""
-    if cfg.get("name") != "churn":
-        raise RegistryOperationError("Gate 2 currently supports only the configured churn use case")
+    try:
+        data_module, schema_module = _usecase_modules(cfg["name"])
+    except (KeyError, ImportError) as exc:
+        raise RegistryOperationError(
+            f"Gate 2 cannot load the use case for config {cfg.get('name')!r}: {exc}"
+        ) from exc
 
     client = _client()
     model_name = cfg["model_name"]
@@ -254,8 +267,8 @@ def gate2_staging(cfg: dict) -> PromotionResult:
         production_model = _load_sklearn_model(model_name, str(production.version))
         staged_signature = _signature_fields(model_name, str(staged.version))
         production_signature = _signature_fields(model_name, str(production.version))
-        frame = churn_data.load_data(cfg)
-        _, held_out, _, _ = churn_data.split_data(frame, cfg)
+        frame = data_module.load_data(cfg)
+        _, held_out, _, _ = data_module.split_data(frame, cfg)
     except (OSError, ValueError, KeyError) as exc:
         decision = GateDecision(False, [f"could not prepare Gate 2 checks: {exc}"])
     else:
@@ -263,10 +276,11 @@ def gate2_staging(cfg: dict) -> PromotionResult:
             staged_model,
             production_model,
             held_out,
-            FEATURE_COLUMNS,
+            list(schema_module.FEATURE_COLUMNS),
             staged_signature,
             production_signature,
-            float(cfg["threshold"]),
+            float(cfg["threshold"]) if "threshold" in cfg else None,
+            task_of(cfg),
         )
         decision = GateDecision(result.passed, result.reasons)
         observations = result.observations

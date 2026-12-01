@@ -8,7 +8,7 @@ import pandas as pd
 
 
 class ProbabilityModel(Protocol):
-    """The fitted churn pipelines expose class probabilities through this method."""
+    """Classification pipelines expose class probabilities; other tasks are checked via predict()."""
 
     def predict_proba(self, features: pd.DataFrame) -> np.ndarray: ...
 
@@ -62,6 +62,21 @@ def _predict(
     return probabilities[:, 1], elapsed_ms, None
 
 
+def _predict_values(model, features: pd.DataFrame, label: str):
+    """Regression/ranking models: predict() must return one finite number per row."""
+    started = perf_counter()
+    try:
+        values = np.asarray(model.predict(features), dtype=float)
+    except Exception as exc:
+        return None, (perf_counter() - started) * 1000, f"{label} model prediction failed: {exc}"
+    elapsed_ms = (perf_counter() - started) * 1000
+    if values.shape != (len(features),):
+        return None, elapsed_ms, f"{label} model returned shape {values.shape}; expected ({len(features)},)"
+    if not np.isfinite(values).all():
+        return None, elapsed_ms, f"{label} model returned non-finite predictions"
+    return values, elapsed_ms, None
+
+
 def evaluate_gate2(
     candidate_model: ProbabilityModel,
     production_model: ProbabilityModel,
@@ -69,7 +84,8 @@ def evaluate_gate2(
     expected_features: list[str],
     candidate_signature: list[str] | None,
     production_signature: list[str] | None,
-    threshold: float,
+    threshold: float | None,
+    task: str = "classification",
 ) -> Gate2Decision:
     """Validate signature and predictions; report model comparison and latency as observations.
 
@@ -85,13 +101,15 @@ def evaluate_gate2(
         if problem is not None
     ]
     if list(features.columns) != expected_features:
-        reasons.append("held-out feature columns do not match the expected churn schema and order")
+        reasons.append("held-out feature columns do not match the expected schema and order")
     if features.empty:
         reasons.append("held-out sample is empty")
-    if not 0.0 <= threshold <= 1.0:
+    if task == "classification" and (threshold is None or not 0.0 <= threshold <= 1.0):
         reasons.append(f"prediction threshold must be between 0 and 1, got {threshold}")
     if reasons:
         return Gate2Decision(False, reasons)
+    if task != "classification":
+        return _compare_values(candidate_model, production_model, features)
 
     candidate_probabilities, candidate_ms, candidate_error = _predict(
         candidate_model, features, "staging"
@@ -121,6 +139,31 @@ def evaluate_gate2(
         [
             "both signatures match the expected feature schema",
             "both models loaded and returned finite, valid class probabilities",
+            "prediction comparison and inference latency are informational only",
+        ],
+        observations,
+    )
+
+
+def _compare_values(candidate_model, production_model, features: pd.DataFrame) -> Gate2Decision:
+    candidate, candidate_ms, candidate_error = _predict_values(candidate_model, features, "staging")
+    production, production_ms, production_error = _predict_values(production_model, features, "production")
+    errors = [error for error in (candidate_error, production_error) if error is not None]
+    if errors or candidate is None or production is None:
+        return Gate2Decision(False, errors or ["model prediction output was unavailable"])
+    observations = {
+        "sample_count": float(len(features)),
+        "staging_mean_prediction": float(candidate.mean()),
+        "production_mean_prediction": float(production.mean()),
+        "mean_absolute_prediction_difference": float(np.abs(candidate - production).mean()),
+        "staging_latency_ms_per_row": candidate_ms / len(features),
+        "production_latency_ms_per_row": production_ms / len(features),
+    }
+    return Gate2Decision(
+        True,
+        [
+            "both signatures match the expected feature schema",
+            "both models loaded and returned finite predictions",
             "prediction comparison and inference latency are informational only",
         ],
         observations,
