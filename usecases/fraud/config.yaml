@@ -4,8 +4,8 @@ experiment: fraud
 task: classification
 
 data:
-  path: data/raw/creditcard.csv   # relative to project root; not committed (144 MB)
-  # Same file as Kaggle mlg-ulb/creditcardfraud; downloaded from OpenML dataset 1597 (ARFF -> CSV).
+  path: data/raw/creditcard.csv.gz   # relative to project root; committed gzip (68 MB, raw CSV is 150 MB)
+  # Same file as Kaggle mlg-ulb/creditcardfraud; downloaded from OpenML dataset 1597 (ARFF -> CSV -> gzip).
   source: https://www.openml.org/d/1597 (or https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud)
 
 split:

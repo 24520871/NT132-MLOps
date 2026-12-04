@@ -1,7 +1,13 @@
-Place WA_Fn-UseC_-Telco-Customer-Churn.csv here (Kaggle: blastchar/telco-customer-churn).
-This public dataset (~1 MB) is committed to git so a fresh clone works. Other files under data/ stay git-ignored.
+Datasets used by the four use cases (details: docs/USECASES.md).
 
-Stage K datasets (not committed; see docs/USECASES.md):
-- creditcard.csv                 fraud: OpenML 1597 / Kaggle mlg-ulb/creditcardfraud (284,807 rows)
-- store_item_demand_train.csv    forecast: Kaggle demand-forecasting-kernels-only train.csv, renamed
-- movielens/ratings.csv, movielens/movies.csv   recsys: GroupLens ml-latest-small
+Committed to git (licences allow redistribution), so a fresh clone / pull can train right away:
+- WA_Fn-UseC_-Telco-Customer-Churn.csv   churn: Kaggle blastchar/telco-customer-churn (~1 MB)
+- creditcard.csv.gz                       fraud: OpenML 1597 = Kaggle mlg-ulb/creditcardfraud
+                                          (284,807 rows; gzip because the raw CSV is 150 MB, over
+                                          GitHub's 100 MB limit; pandas reads .csv.gz directly)
+- movielens/ratings.csv, movies.csv       recsys: GroupLens ml-latest-small; its README.txt (usage
+                                          licence) must stay next to the data when redistributed
+
+NOT committed (Kaggle competition data, the repo is public) - download it yourself:
+- store_item_demand_train.csv             forecast: https://www.kaggle.com/competitions/demand-forecasting-kernels-only/data
+                                          (log in, accept the rules, download train.csv, rename it)
