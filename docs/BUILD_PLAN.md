@@ -6,7 +6,7 @@ Roadmap: **A–D local MVP -> E–F containerized MVP deployed on AWS -> G–I A
 ## Working rules (every stage)
 1. Do one stage at a time. After finishing, run the stage's tests/commands, report real results (never claim success unrun), update the checkboxes below and `CLAUDE.md` status, then **stop and wait for the user's OK**.
 2. Ask before: downloading anything, deleting `mlflow.db` or other existing files, `git init`, installing heavy new tooling.
-3. No secrets in files; config via env vars + `config.yaml`. Never commit `data/`, `.venv/`, `mlflow.db`, `mlruns/`, `.env`.
+3. No secrets in files; config via env vars + `config.yaml`. Never commit `.venv/`, `mlflow.db`, `mlruns/`, `.env`; under `data/` only redistributable public datasets (see `.gitignore`, `data/raw/README.txt`).
 4. Match the stub layout. Package is `mlops` (not `platform`). Keep code small; no abstractions beyond the use-case interface (schema / load+clean / features / model / train / evaluate).
 
 ## Decisions (change only if the user says so)

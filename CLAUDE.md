@@ -37,7 +37,7 @@ Python, scikit-learn/XGBoost, MLflow, DVC, Airflow, FastAPI, Docker, GitHub Acti
 ## Rules
 - Plan first; don't write code until the user approves.
 - Ask before downloading anything (Kaggle needs a login; user supplies the CSV).
-- Never commit `data/`, `.venv/`, `mlflow.db`, `mlruns/`.
+- Never commit `.venv/`, `mlflow.db`, `mlruns/`. Under `data/` only redistributable public datasets are committed (decided 2026-12-04: Telco, `creditcard.csv.gz`, `movielens/`); Kaggle competition data (`store_item_demand_train.csv`) stays out because the repo is public.
 - Don't present synthetic-data metrics as real results.
 - Environment: Windows 11, Python 3.14, PowerShell. Git repo on GitHub (`24520871/NT132-MLOps`); work on feature branches and merge via PR; commit/push only when the user says so.
 

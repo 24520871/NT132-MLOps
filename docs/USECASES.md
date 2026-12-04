@@ -18,7 +18,7 @@ Dữ liệu giả chỉ dùng trong `tests/` (fixture nhỏ trong bộ nhớ / f
 - **Dataset**: ULB "Credit Card Fraud Detection" (giao dịch thẻ châu Âu, 9/2013, 2 ngày).
   284,807 giao dịch, 492 fraud (0.17 %). Cột: `Time`, `V1..V28` (PCA, chủ dữ liệu đã ẩn feature gốc), `Amount`, `Class`.
   - Nguồn đã dùng: OpenML dataset 1597 (bản giống hệt Kaggle `mlg-ulb/creditcardfraud`, tải không cần login, MD5 ARFF `178bcf9bb1f31a3dfe12d0e577884add`), chuyển ARFF -> CSV đúng format Kaggle.
-  - File: `data/raw/creditcard.csv` (~144 MB, **không commit**).
+  - File: `data/raw/creditcard.csv.gz` (**đã commit**, nén gzip 68 MB vì CSV gốc 150 MB vượt giới hạn 100 MB/file của GitHub; pandas đọc thẳng `.csv.gz`).
 - **Xử lý**: bỏ `Time` (giây tính từ giao dịch đầu trong cửa sổ 2 ngày, không dùng được cho giao dịch mới); `Amount` -> `log1p` rồi chuẩn hóa; `V1..V28` chuẩn hóa. Chia stratified 80/20, seed 42.
 - **Model**: Logistic Regression `class_weight=balanced` (C=0.1) và XGBoost (400 cây, depth 5, `scale_pos_weight = (neg/pos)^0.5`).
 - **Metric**: PR-AUC (average precision) là metric chính vì lớp dương rất hiếm (ROC-AUC dễ cao ảo), kèm recall, precision, F1, ROC-AUC.
@@ -36,7 +36,7 @@ Dữ liệu giả chỉ dùng trong `tests/` (fixture nhỏ trong bộ nhớ / f
 
 - **Dataset**: Kaggle "Store Item Demand Forecasting Challenge" (`demand-forecasting-kernels-only`), file `train.csv`:
   913,000 dòng, 5 năm (2013-01-01 .. 2017-12-31), 10 cửa hàng x 50 mặt hàng, cột `date, store, item, sales`.
-  - Cần login Kaggle nên **người dùng tự tải**, đổi tên thành `data/raw/store_item_demand_train.csv` (không commit).
+  - Cần login Kaggle nên **mỗi người tự tải**, đổi tên thành `data/raw/store_item_demand_train.csv`. **Không commit**: đây là dữ liệu cuộc thi Kaggle và repo đang public.
   - Đã có file (do người dùng cung cấp 2026-12-01), data check pass: 913,000 dòng.
 - **Xử lý**: `date` giữ dạng `YYYY-MM-DD`; feature lịch (năm, tháng, ngày, thứ, ngày trong năm, tuần, cuối tuần) được tính **bên trong pipeline**, nên API chỉ cần `date, store, item`. Chia theo thời gian: **90 ngày cuối làm test**, không xáo trộn (không lộ dữ liệu tương lai).
 - **Model** (cả hai học trên `log1p(sales)` rồi `expm1`, nên hiệu ứng là nhân: cửa hàng x mặt hàng x thứ x tháng):
@@ -59,7 +59,7 @@ Dữ liệu giả chỉ dùng trong `tests/` (fixture nhỏ trong bộ nhớ / f
 ## Recsys — gợi ý phim
 
 - **Dataset**: MovieLens `ml-latest-small` (GroupLens, bản 9/2018): 100,836 rating, 610 user, 9,742 phim, rating 0.5–5 sao.
-  - Tải từ `https://files.grouplens.org/datasets/movielens/ml-latest-small.zip` (MD5 khớp file `.md5` của GroupLens), lấy `ratings.csv` + `movies.csv` (tên phim) + `README.txt` vào `data/raw/movielens/` (không commit). Giấy phép GroupLens: dùng cho nghiên cứu, không phân phối lại -> không đưa vào git.
+  - Tải từ `https://files.grouplens.org/datasets/movielens/ml-latest-small.zip` (MD5 khớp file `.md5` của GroupLens), lấy `ratings.csv` + `movies.csv` (tên phim) + `README.txt` vào `data/raw/movielens/` (**đã commit**). Giấy phép GroupLens cho phép phân phối lại nếu giữ nguyên điều kiện giấy phép (README đi kèm), chỉ dùng cho nghiên cứu, không thương mại, phải trích dẫn khi công bố.
 - **Xử lý**: bỏ user có < 5 rating (MovieLens small không có user nào như vậy); chia 80/20 ngẫu nhiên **stratified theo user** (user nào cũng có rating ở cả train và test), seed 42.
 - **Model** (viết theo interface scikit-learn để platform train/log/serve như model khác):
   - Popularity: xếp phim theo số người thích (rating >= 4), giống nhau cho mọi user.
