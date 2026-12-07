@@ -33,3 +33,11 @@ monitoring:
 
 rollback:
   cooldown_seconds: 3600           # one hour between rollbacks
+  # Automatic rollback (Stage I). All values are PROPOSALS for the team to confirm.
+  window_hours: 24                 # watch window after promotion; no automatic rollback after it
+  min_requests: 50                 # error/latency triggers need at least this many requests in the last 5 min
+  baseline_error_rate: 0.01        # fixed 5xx baseline (a pre-promote window may have no traffic)
+  error_ratio: 2.0                 # roll back when 5xx rate > error_ratio * baseline_error_rate
+  baseline_p95_seconds: 0.2        # fixed /predict p95 baseline
+  latency_ratio: 2.0               # roll back when p95 > latency_ratio * baseline_p95_seconds
+  max_drift_share: 0.5             # "severe" prediction/feature drift: drifted-feature share at or above this
