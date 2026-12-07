@@ -186,3 +186,6 @@ def test_monitoring_dag_imports_and_triggers_training_when_airflow_is_installed(
     trigger = dag.get_task("trigger_training")
     assert trigger.trigger_dag_id == "training_dag"
     assert trigger.skip_when_already_exists
+    assert {"reload_api_after_rollback", "alert_rollback_blocked", "evaluate_metrics"} <= dag.get_task(
+        "route_after_rollback_check"
+    ).downstream_task_ids

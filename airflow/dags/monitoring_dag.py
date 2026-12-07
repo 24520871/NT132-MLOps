@@ -1,12 +1,41 @@
-"""Evaluate production metrics and trigger the existing training DAG when warranted."""
+"""Watch the production model: auto-rollback first, otherwise evaluate retraining.
+
+check_rollback -> branch: rolled_back -> reload_api_after_rollback (retraining waits for the next run)
+                          alert_only  -> alert_rollback_blocked (task fails so the problem is visible)
+                          none        -> evaluate_metrics -> choose_retraining_path -> trigger_training / nothing
+"""
 import json
 from datetime import datetime, timedelta
 
 from airflow import DAG
+from airflow.exceptions import AirflowFailException
 from airflow.operators.bash import BashOperator
 from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import BranchPythonOperator, get_current_context
+from airflow.operators.python import BranchPythonOperator, PythonOperator, get_current_context
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
+
+
+def _route_after_rollback_check() -> str:
+    """Route on the rollback CLI's JSON outcome; anything unexpected fails the task."""
+    context = get_current_context()
+    output = context["ti"].xcom_pull(task_ids="check_rollback")
+    try:
+        action = json.loads(output)["action"] if isinstance(output, str) else None
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError("Rollback check returned invalid JSON") from exc
+    routes = {
+        "rolled_back": "reload_api_after_rollback",
+        "alert_only": "alert_rollback_blocked",
+        "none": "evaluate_metrics",
+    }
+    if action not in routes:
+        raise ValueError(f"Rollback check returned unknown action {action!r}")
+    return routes[action]
+
+
+def _alert_rollback_blocked() -> None:
+    output = get_current_context()["ti"].xcom_pull(task_ids="check_rollback")
+    raise AirflowFailException(f"Automatic rollback is needed but could not be done: {output}")
 
 
 def _choose_retraining_path() -> str:
@@ -41,6 +70,27 @@ with DAG(
     default_args={"retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["mlops", "monitoring"],
 ) as dag:
+    check_rollback = BashOperator(
+        task_id="check_rollback",
+        bash_command="$MLOPS_PYTHON -m mlops.monitoring.auto_rollback churn",
+        do_xcom_push=True,
+        execution_timeout=timedelta(minutes=2),
+    )
+    route_rollback = BranchPythonOperator(
+        task_id="route_after_rollback_check",
+        python_callable=_route_after_rollback_check,
+    )
+    reload_api_after_rollback = BashOperator(
+        task_id="reload_api_after_rollback",
+        bash_command="$MLOPS_PYTHON -m mlops.serving.reload_client",
+        retries=2,
+        retry_delay=timedelta(seconds=30),
+    )
+    alert_rollback_blocked = PythonOperator(
+        task_id="alert_rollback_blocked",
+        python_callable=_alert_rollback_blocked,
+        retries=0,
+    )
     evaluate_metrics = BashOperator(
         task_id="evaluate_metrics",
         bash_command="$MLOPS_PYTHON -m mlops.monitoring.trigger_retrain",
@@ -62,4 +112,5 @@ with DAG(
     )
     no_retraining_needed = EmptyOperator(task_id="no_retraining_needed")
 
+    check_rollback >> route_rollback >> [reload_api_after_rollback, alert_rollback_blocked, evaluate_metrics]
     evaluate_metrics >> choose_path >> [trigger_training, no_retraining_needed]

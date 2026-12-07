@@ -245,3 +245,19 @@ def test_promotion_rejects_stale_gate2_baseline_without_alias_changes(monkeypatc
     assert not result.decision.accepted
     assert "baseline is stale" in result.decision.summary()
     client.set_registered_model_alias.assert_not_called()
+
+
+def test_promotion_records_promoted_at_for_the_watch_window(monkeypatch):
+    client = Mock()
+    staged = _version(
+        "2", "staging-run", {promote.GATE1_TAG: "accepted", promote.GATE2_TAG: "accepted", promote.GATE2_BASELINE_TAG: "1"}
+    )
+    aliases = {promote.STAGING: staged, promote.PRODUCTION: _version("1", "production-run")}
+    client.get_model_version.return_value = staged
+    monkeypatch.setattr(promote, "_client", lambda: client)
+    _patch_aliases(monkeypatch, aliases)
+
+    assert promote.promote_staging("churn").decision.accepted
+
+    tag_calls = [c.args for c in client.set_model_version_tag.call_args_list]
+    assert any(a[:3] == ("churn", "2", promote.PROMOTED_AT_TAG) for a in tag_calls)

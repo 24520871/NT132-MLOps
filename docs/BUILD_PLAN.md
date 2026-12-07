@@ -116,8 +116,8 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [ ] `docker/airflow/Dockerfile`, Airflow in compose (pick version, LocalExecutor, Postgres metadata DB). Likely needs t3.xlarge on EC2 — confirm RAM before deploying.
 - [ ] `airflow/dags/ingest_dag.py` (validate data) and `training_dag.py`: ingest/validate -> train -> evaluate -> quality gate -> promote/reject. Run the training step in the separate trainer container (DockerOperator/BashOperator), not Airflow's own Python env, to avoid dependency clashes.
 - [x] Staging lifecycle: `registry/promote.py` runs Gate 1 (`candidate -> staging`), Gate 2 checks, and guarded promotion (`staging -> production`); `training_dag` runs validation -> train -> Gate 1 -> Gate 2 -> promotion -> API reload. Gate 2 requires a production baseline and uses objective signature/load/prediction checks; comparison and latency are informational, so no extra thresholds are configured. Unit and integration tests cover the staged alias flow.
-- [ ] API auto-reload: router polls the `production` alias, plus `POST /admin/reload`; integration test for reload after alias change.
-- [ ] `tests/integration/test_dags.py` (DAGs import cleanly); trigger a run, verify the MLflow run and registry change.
+- [x] API auto-reload: router polls the `production` alias, plus `POST /admin/reload` (token-protected); integration tests cover `/admin/reload` (503 without model, 401 without token). Alias-change polling test not confirmed.
+- [ ] `tests/integration/test_dags.py` exists (validation blocks downstream tasks, passes 2026-12-07); a real Airflow run in Docker with MLflow/registry change is NOT yet verified.
 - [ ] Redeploy to EC2 and re-verify.
 
 ## Stage H — Monitoring
@@ -130,11 +130,11 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [x] Verified normal vs shifted replay; shifted features set `data_drift_detected=1` in Prometheus.
 
 ## Stage I — Automated retraining + rollback
-- [ ] `monitoring/trigger_retrain.py`: drift/performance decay above threshold -> trigger `training_dag` -> gate vs. production -> promote or reject.
-- [ ] `registry/rollback.py`: repoint `production` to `previous_production`, tag the bad version `rolled_back=true` + reason, block its auto re-promotion, call `/admin/reload`. Manual CLI plus callable from the DAG.
-- [ ] Automatic rollback: post-promote watch window (default 24 h / N replay slices) in `monitoring_dag`; triggers = error rate or p95 latency > 2x baseline, recall drop > 0.05 vs. gate-time value, severe prediction drift. Safeguards: one rollback per version, cooldown, no `previous_production` -> alert only. Alert via email/Slack. Thresholds in `config.yaml`.
-- [ ] Tests: rollback restores the previous version; blocked re-promotion; no-previous case; cooldown.
-- [ ] Simulate delayed ground truth by replaying held-out data in time slices; demo script: drift injected -> retrain -> promote -> serve, plus a rollback.
+- [x] (code + unit tests; not run end to end) `monitoring/trigger_retrain.py`: drift/performance decay above threshold -> trigger `training_dag` -> gate vs. production -> promote or reject.
+- [x] (code + unit tests) `registry/rollback.py`: repoint `production` to `previous_production`, tag the bad version `rolled_back=true` + reason, block its auto re-promotion, call `/admin/reload`. Manual CLI plus callable from the DAG.
+- [x] (code + unit tests; not run in Airflow/Docker yet) Automatic rollback: `promote` tags `promoted_at`; `monitoring/auto_rollback.py` decides inside the watch window (`rollback.window_hours`, default 24 h) on 5xx rate / p95 latency > ratio x fixed baseline, recall drop vs. gate-time, drift share; `monitoring_dag` runs `check_rollback` first, then reload API, or alert (task fails) when blocked (no `previous_production`, cooldown, already rolled back). Simulated metrics never trigger it. Thresholds in `config.yaml` are proposals; no Slack/email alert yet (failed Airflow task only).
+- [x] Tests: rollback restores the previous version; blocked re-promotion; no-previous case; cooldown.
+- [ ] Simulate delayed ground truth by replaying held-out data in time slices; demo script: drift injected -> retrain -> promote -> serve, plus a rollback. (Partly done: `python -m scripts.demo_auto_rollback` replays slices and shows the automatic rollback on a temp registry; the retrain -> promote -> serve part is not scripted yet.)
 
 ## Stage J — CI/CD (needs `git init` + a GitHub repo)
 - [ ] `ci.yml`: ruff, pytest, DAG import check, `docker build`, Trivy (fail on HIGH/CRITICAL).
@@ -172,3 +172,4 @@ Datasets, models and real results: `docs/USECASES.md`.
 - **Stage H Drift/Replay implementation completed 2026-11-17:** 77 project tests pass. Uses SciPy because Evidently 0.7.23 imports an API removed from the project's pandas 3.1.0; Replay metrics are labeled simulated. Performance metrics are omitted unless the prediction log contains valid ground truth.
 - **Stage K implemented 2026-12-01** on `feat/stage-k-usecases`: fraud (real data: XGBoost PR-AUC 0.8807, recall 0.8367, precision 0.8723) and recsys (real data: PureSVD precision@10 0.1992 vs popularity 0.1255) trained and bootstrapped to production in the local store; forecast trained on the user-supplied Kaggle CSV (Ridge RMSE 7.5607, MAE 5.8445, sMAPE 12.30 %) and bootstrapped too. First production version of a new use case uses `--stage bootstrap` (Gate 2 needs a baseline). Local note: churn v1 in this machine's `mlflow.db` points to artifacts under an old OneDrive path and cannot be loaded until churn is retrained.
 - Deviations / notes: MLflow 3.17's default skops serialization rejected our pipelines (untrusted numpy types), so models are logged with `cloudpickle` (acceptable for our own trusted store; revisit if models ever come from untrusted sources). DVC works without git (`dvc init --no-scm`). Next up: Stage E (Docker Compose) — needs Docker Desktop check first; waiting for the user's OK.
+- **Check 2026-12-07 on `main` (f573fed):** full test run 167 passed, 2 skipped (268 s). Stages G/I code is merged and unit-tested, but the Airflow stack, post-promote watch window and demo script have not been run end to end; G Dockerfile/compose and EC2 redeploy still open.

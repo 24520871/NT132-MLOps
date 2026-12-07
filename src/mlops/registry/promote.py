@@ -6,6 +6,7 @@ import logging
 import math
 import sys
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from numbers import Real
 from typing import Sequence
 
@@ -30,6 +31,7 @@ CANDIDATE, STAGING, PRODUCTION, PREVIOUS = (
 GATE1_TAG = "gate1"
 GATE2_TAG = "gate2"
 GATE_REASONS_TAG = "gate_reasons"
+PROMOTED_AT_TAG = "promoted_at"
 GATE2_REASONS_TAG = "gate2_reasons"
 GATE2_BASELINE_TAG = "gate2_production_version"
 GATE2_OBSERVATIONS_TAG = "gate2_observations"
@@ -372,6 +374,15 @@ def promote_staging(model_name: str) -> PromotionResult:
         if cleanup_errors:
             detail += "; registry compensation incomplete: " + "; ".join(cleanup_errors)
         raise RegistryOperationError(detail) from operation_error
+
+    # Start of the post-promote watch window used by monitoring.auto_rollback. A failure here must not
+    # undo a successful promotion; without the tag, auto-rollback simply stays inactive for this version.
+    try:
+        client.set_model_version_tag(
+            model_name, staged.version, PROMOTED_AT_TAG, datetime.now(UTC).isoformat()
+        )
+    except MlflowException as tag_error:
+        log.warning("Promoted v%s but could not record %s: %s", staged.version, PROMOTED_AT_TAG, tag_error)
 
     decision = GateDecision(True, ["Gate 1 and Gate 2 passed; production alias updated"])
     log.info(
