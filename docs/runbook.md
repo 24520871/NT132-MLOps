@@ -149,6 +149,25 @@ Verification record (2026-11-23): Prometheus targets `api`, `node`, `prometheus`
 predicted-probability histogram after 9 successful predictions (probability 0.9033, model v1). **Not yet confirmed:** the request-rate,
 p95-latency and predicted-churn panels under sustained traffic. "Data drift: no data" is expected until the drift/replay script has run.
 
+## Airflow (Stage G) — local, docker compose overlay
+Not deployed on EC2 yet. Needs Docker Desktop running. Setup details: section "Local Airflow (Stage G infrastructure)" below.
+1. Add to `.env` (see `.env.example`): `AIRFLOW_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY` (your own values).
+2. Start all three files together (the scheduler depends on `prometheus`): `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml up -d --build` (first build installs the ML stack into the image's `mlops-venv`, several minutes).
+3. Open `http://localhost:8080` (user `admin`). DAGs are created paused: unpause `training_dag`, then "Trigger DAG" (optionally with config `{"usecase": "fraud"}`; default `churn`).
+   CLI alternative: `docker exec nt132-mlops-airflow-scheduler-1 airflow dags trigger training_dag --conf '{"usecase": "fraud"}'`.
+4. Expected run: `validate_data` -> `train_evaluate` -> `gate1_to_staging` -> `gate2_check` -> `promote_production` -> `reload_api`, all green. In the MLflow UI the registered model gets a new version with `production`, the old one `previous_production`. A gate rejection shows the gate task and the ones after it as *skipped* (not failed) and production stays untouched; the reasons are tags on the model version (`gate_reasons`, `gate2_reasons`) and in the task log.
+5. `ingest_dag` (`@daily`) only validates the dataset.
+Notes
+- The DAG tasks call `$MLOPS_PYTHON` (separate venv in the Airflow image); the Airflow Python never imports scikit-learn/mlflow.
+- Gate 2 needs a production baseline: a use case with no production model is rejected there. Bootstrap its first version once by hand (`python -m mlops.registry.promote <usecase> --stage gate1`, then `--stage bootstrap`).
+- `reload_api` reloads every use case listed in `SERVE_USECASES` (default `churn` only).
+- Task logs: Airflow UI, or the `airflowlogs` volume. Airflow's metadata is in its own `airflow-db` Postgres (volume `airflowdb`).
+- Memory: Airflow adds about 2 GB; on EC2 use >= t3.xlarge and add the Airflow services to a prod override (ECR image, S3 artifact root) first.
+- Without Airflow the same flow still works: `docker compose --profile train run --rm trainer`.
+- Containers created before the project folder moved keep bind mounts to the old path (Prometheus then cannot read its config, the webserver exits). Recreate them with the `up -d --build` command above.
+
+Verification record (2026-12-07, code of `main`): stack rebuilt with the three files; webserver and scheduler healthy; `ingest_dag`, `training_dag`, `monitoring_dag` imported with no import errors. `training_dag` triggered with `{"usecase": "fraud"}`: all 6 tasks succeeded; fraud v2 (XGBoost, PR-AUC 0.8797) passed Gate 1 against production v1 and Gate 2, became `production`, v1 became `previous_production`; `reload_api` succeeded.
+
 ### Known pitfalls
 - SSH `Connection timed out`: home IP changed; see F8 step 1. An empty `$MYIP` gives `CIDR block /32 is malformed`.
 - Compose files must be listed in order base, prod, monitoring (`-f ... -f ... -f ...`); `--no-build` because images come from ECR.
