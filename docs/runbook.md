@@ -309,3 +309,55 @@ endpoint at `http://localhost:8080/health` and confirm `training_dag`, `ingest_d
 and can be verified independently as above. The post-training Gate 1/Gate 2/promotion interfaces are
 implemented, but DAG visibility and unit tests do not prove that the complete training/retraining
 pipeline, real MLflow artifact loading, or API reload has been verified end to end.
+
+## CI/CD (Stage J) — GitHub Actions
+Status 2026-12-08: workflows written and statically checked (YAML parses, `docker compose config` for every stack, `ruff check` clean, the SSM script passes `bash -n`). **Not yet run on GitHub**; the first CI run and the whole AWS wiring below are still to be done and recorded here.
+
+### What runs
+| Workflow | When | What |
+|---|---|---|
+| `.github/workflows/ci.yml` | every PR, push to `main`, manual | `lint` (ruff), `test` (pytest on Python 3.12), `dags` (Airflow 2.10.5 DagBag import + `tests/integration/test_dags.py`), `compose` (all compose combinations validate), `images` (build `api`, `mlflow`, `airflow` + Trivy, fails on HIGH/CRITICAL that have a fix) |
+| `.github/workflows/cd.yml` | CI succeeded on a push to `main`, or manual (`Run workflow`, option `deploy`) | build `mlops-api`, `mlops-trainer` (same Dockerfile) and `mlops-mlflow`, push to ECR with tags `<commit SHA>` and `latest`, then redeploy the EC2 stack through SSM (`git reset --hard <SHA>`, `compose pull`, `up -d --no-build`, wait for `/health`) |
+
+No AWS keys anywhere: GitHub gets short-lived credentials from an IAM role (OIDC), the instance is reached through SSM, not SSH (port 22 stays closed to everyone but the owner's IP). CD does nothing until the repository variable `CD_ENABLED` is `true`, so merging the workflows cannot break `main`.
+If the instance is stopped (cost control), CD still pushes the images and skips the deploy with a warning; after starting the instance follow F4 (`pull` + `up -d --no-build`).
+
+Local equivalents: `ruff check .`, `python -m pytest tests -q`, `docker compose -f docker-compose.yml config -q`, `docker build -f docker/serving/Dockerfile .`.
+
+### J1. One-time AWS setup (laptop, PowerShell; account-changing, run it yourself)
+Replace `<ACCOUNT_ID>`, `<REGION>` (`ap-southeast-2`), `<INSTANCE_ID>` in the two JSON files under `infra/github-oidc/` first (do not commit the filled copies if you consider the account id private; it is not a secret).
+```powershell
+# 1. Let AWS trust GitHub's tokens (once per account; skip if it already exists)
+aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com
+# 2. Role that only this repo's `production` environment can assume
+aws iam create-role --role-name mlops-github-actions --assume-role-policy-document file://infra/github-oidc/trust-policy.json
+aws iam put-role-policy --role-name mlops-github-actions --policy-name cd --policy-document file://infra/github-oidc/permissions-policy.json
+aws iam get-role --role-name mlops-github-actions --query Role.Arn --output text     # -> AWS_ROLE_ARN
+# 3. Let the instance receive SSM commands (adds the SSM agent permissions to the existing instance role)
+aws iam attach-role-policy --role-name mlops-ec2-role --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+# 4. The instance must show up as Online (Ubuntu AMIs ship the agent; may take a few minutes after the policy is attached)
+aws ssm describe-instance-information --region <REGION> --query "InstanceInformationList[].[InstanceId,PingStatus]" --output text
+```
+If step 4 stays empty: on the instance run `sudo snap list amazon-ssm-agent` (or `systemctl status amazon-ssm-agent`) and make sure it has outbound HTTPS.
+
+### J2. GitHub settings (browser, repo owner)
+1. Settings -> Environments -> New environment `production` (optionally add yourself as required reviewer to approve every deploy; the name must match the trust policy).
+2. Settings -> Secrets and variables -> Actions -> **Variables** (not secrets): `AWS_REGION`, `AWS_ROLE_ARN`, `EC2_INSTANCE_ID`, and last `CD_ENABLED=true`.
+   If the monitoring overlay runs on the instance (F8), also set `DEPLOY_COMPOSE_FILES=-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml`;
+   otherwise a deploy recreates `api` without the prediction log. The deploy runs as root through SSM, so `aws`, `docker` and `curl` must be on root's PATH (check once: `sudo bash -lc 'which aws docker curl'`).
+3. Settings -> Branches -> protect `main`: require a pull request and the status checks `lint`, `test`, `dags`, `compose`, `images (api)`, `images (mlflow)`, `images (airflow)`.
+4. The repo must be cloned on the instance at `/home/ubuntu/NT132-MLOps` with a working `.env` (F4). A private repo needs a deploy key or token on the instance for `git fetch`; the public repo needs nothing.
+
+### J3. Verify and operate
+1. Open a PR: the five CI jobs must run. Fix findings in the PR (a Trivy finding that cannot be fixed yet goes into `.trivyignore` with a reason and a review date).
+2. Merge to `main`: CI runs again, then CD. In the Actions log of CD check the push step, the SSM output (`/health` ok, `docker compose ps`) and from the laptop `curl http://<EC2_PUBLIC_IP>:8000/ready`.
+3. Bad deploy / rollback of the code: revert the commit on `main` (CI + CD redeploy the previous code). The model itself is rolled back separately with `python -m mlops.registry.rollback churn`.
+4. Manual run: Actions -> CD -> Run workflow on `main` (other branches are ignored; untick `deploy` to push images only).
+5. Record the result of the first real run (run id, duration, any failures) in this section.
+
+### Known limits
+- `docker-compose.prod.yml` pulls `:latest`; the SHA tag is kept in ECR for traceability, but there is no one-click "deploy SHA X".
+- The monitoring and Airflow overlays are not redeployed by CD (the Airflow image is only built and scanned in CI; it is not in ECR yet). Add them to the deploy script when Stage G is deployed on EC2.
+- Trivy results depend on the CVE database at run time; a new HIGH CVE can turn a green `main` red without a code change. That is intended; fix the dependency or document the exception.
+- `tests/unit/test_trigger_retrain.py` has an Airflow test that is skipped in the `test` job (Airflow is not installed there); the `dags` job covers the DAG imports instead.
+- ruff runs with the classic rule set (`E4,E7,E9,F`, see `pyproject.toml`); three existing findings in other members' files are ignored per file until their owners fix them.
