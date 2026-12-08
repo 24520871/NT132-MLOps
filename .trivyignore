@@ -1,0 +1,4 @@
+# Trivy suppressions (one CVE id per line, with a reason and a review date). Keep this file empty if possible:
+# every entry is an accepted risk that the team must be able to justify in the report.
+# Example:
+#   CVE-2099-0000  # not reachable: package only used at build time, review 2027-01-31
