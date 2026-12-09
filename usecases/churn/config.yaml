@@ -30,6 +30,10 @@ gate:
 
 monitoring:
   recall_drop_threshold: 0.05       # Stage I: documented drop from gate-time recall
+  # Observed drift (mlops.monitoring.observe_drift): training features vs. recent served requests -> retraining
+  drift_window_rows: 500            # compare the last N logged requests
+  drift_min_rows: 100               # fewer requests = unknown (no drift metric), never "no drift"
+  drift_share_threshold: 0.5        # dataset-level drift when this share of features drifted
 
 rollback:
   cooldown_seconds: 3600           # one hour between rollbacks
@@ -40,4 +44,4 @@ rollback:
   error_ratio: 2.0                 # roll back when 5xx rate > error_ratio * baseline_error_rate
   baseline_p95_seconds: 0.2        # fixed /predict p95 baseline
   latency_ratio: 2.0               # roll back when p95 > latency_ratio * baseline_p95_seconds
-  max_drift_share: 0.5             # "severe" prediction/feature drift: drifted-feature share at or above this
+  # Feature drift is not a rollback trigger (the data changed, not the model): it triggers retraining.

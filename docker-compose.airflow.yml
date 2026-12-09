@@ -28,6 +28,9 @@ x-airflow: &airflow
     - airflowlogs:/opt/airflow/logs
     - mlartifacts:/mlartifacts
     - ./data:/app/data:ro
+    # monitoring_dag's compute_drift reads the API's prediction log and writes the drift textfile that
+    # node-exporter exposes (reports/metrics) plus an HTML report. On Linux, reports/ must be writable by uid 1000.
+    - ./reports:/app/reports
 
 services:
   airflow-db:

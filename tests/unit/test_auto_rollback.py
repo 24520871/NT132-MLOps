@@ -21,7 +21,6 @@ CONFIG = {
         "error_ratio": 2.0,
         "baseline_p95_seconds": 0.2,
         "latency_ratio": 2.0,
-        "max_drift_share": 0.5,
     },
 }
 HEALTHY = RollbackSignals(
@@ -32,7 +31,6 @@ HEALTHY = RollbackSignals(
     request_count=500,
     error_rate=0.005,
     p95_seconds=0.1,
-    drift_share=0.1,
     drift_simulated=0.0,
     current_recall=0.70,
     baseline_recall=0.72,
@@ -48,7 +46,6 @@ def test_healthy_model_is_left_alone():
     [
         ({"error_rate": 0.05}, "error_rate"),
         ({"p95_seconds": 0.5}, "p95_latency"),
-        ({"drift_share": 0.6}, "severe_drift"),
         ({"current_recall": 0.60}, "recall_drop"),
     ],
 )
@@ -69,10 +66,17 @@ def test_low_traffic_ignores_error_and_latency_but_not_recall():
     assert evaluate_rollback(replace(bad, current_recall=0.5), CONFIG).conditions == ("recall_drop",)
 
 
-def test_simulated_or_unknown_drift_and_recall_are_ignored():
+def test_simulated_or_unknown_recall_is_ignored():
     for simulated in (1.0, None):
-        bad = replace(HEALTHY, drift_simulated=simulated, drift_share=0.9, current_recall=0.1)
+        bad = replace(HEALTHY, drift_simulated=simulated, current_recall=0.1)
         assert not evaluate_rollback(bad, CONFIG).should_rollback
+
+
+def test_feature_drift_is_not_a_rollback_trigger():
+    """Drift means the data changed; it requests retraining (trigger_retrain), never a rollback."""
+    assert not hasattr(HEALTHY, "drift_share")  # the rollback decision does not even see drift
+    config = {**CONFIG, "rollback": {**CONFIG["rollback"], "max_drift_share": 0.5}}  # legacy key is ignored
+    assert not evaluate_rollback(HEALTHY, config).should_rollback
 
 
 @pytest.mark.parametrize(
