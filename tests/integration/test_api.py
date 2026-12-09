@@ -11,6 +11,7 @@ from mlops.registry.promote import (
     promote_staging,
 )
 from mlops.serving.app import create_app
+from mlops.serving.prediction_log import PredictionLog, read_ground_truth, read_prediction_log
 from mlops.serving.router import ModelRouter
 from mlops.training.runner import run_training
 from tests.conftest import make_raw_frame, small_cfg
@@ -178,3 +179,35 @@ def test_router_polls_alias_and_caches_between_polls(mlflow_store, churn_cfg):
     assert polling.get()[1] == "2"
     assert cached.get()[1] == "1"
     assert cached.reload()[1] == "2"
+
+
+def test_request_id_and_delayed_feedback_are_logged(served, tmp_path, monkeypatch):
+    _, cfg = served
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    plog = PredictionLog(tmp_path / "predictions.jsonl")
+    client = TestClient(create_app(ModelRouter(cfg["model_name"]), cfg, prediction_log=plog))
+
+    assert client.post("/predict/churn", json=SAMPLE, headers={"X-Request-ID": "cust-1"}).status_code == 200
+    assert client.post("/predict/churn", json=SAMPLE).status_code == 200  # the id is optional
+    logged = read_prediction_log(plog.path)
+    assert logged["request_id"].iloc[0] == "cust-1" and logged["request_id"].isna().iloc[1]
+
+    r = client.post("/feedback/churn", json={"request_id": "cust-1", "actual": 1})
+    assert r.status_code == 200 and r.json()["status"] == "recorded"
+    labels = read_ground_truth(plog.ground_truth_path)
+    assert labels[["model_name", "request_id", "actual"]].values.tolist() == [["churn", "cust-1", 1]]
+
+    assert client.post("/feedback/churn", json={"request_id": "cust-1", "actual": 2}).status_code == 422
+    assert client.post("/feedback/fraud", json={"request_id": "cust-1", "actual": 1}).status_code == 404
+
+
+def test_feedback_needs_logging_and_the_admin_token(served, tmp_path, monkeypatch):
+    client, cfg = served  # this app has no prediction log
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    assert client.post("/feedback/churn", json={"request_id": "a", "actual": 0}).status_code == 503
+
+    monkeypatch.setenv("ADMIN_TOKEN", "secret")
+    logged = TestClient(create_app(ModelRouter(cfg["model_name"]), cfg, prediction_log=PredictionLog(tmp_path / "p.jsonl")))
+    assert logged.post("/feedback/churn", json={"request_id": "a", "actual": 0}).status_code == 401
+    ok = logged.post("/feedback/churn", json={"request_id": "a", "actual": 0}, headers={"X-Admin-Token": "secret"})
+    assert ok.status_code == 200

@@ -66,7 +66,7 @@ def test_gate1_passes_candidate_into_staging_without_changing_production(monkeyp
     assert all(call.args[1] != "previous_production" for call in client.set_registered_model_alias.call_args_list)
 
 
-def test_gate1_rejects_candidate_worse_than_production_without_alias_changes(monkeypatch):
+def test_gate1_rejection_only_removes_the_candidate_alias(monkeypatch):
     candidate_metrics = {**METRICS, "auc": 0.89}
     production_metrics = {**METRICS, "auc": 0.90}
     client = _client_with_metrics(
@@ -83,8 +83,17 @@ def test_gate1_rejects_candidate_worse_than_production_without_alias_changes(mon
 
     assert not result.decision.accepted
     assert "worse than production" in result.decision.summary()
-    client.set_registered_model_alias.assert_not_called()
-    client.delete_registered_model_alias.assert_not_called()
+    client.set_registered_model_alias.assert_not_called()  # production / staging untouched
+    client.delete_registered_model_alias.assert_called_once_with("churn", "candidate")
+
+
+def test_gate1_rejection_survives_a_failed_alias_cleanup(monkeypatch):
+    client = _client_with_metrics({"candidate-run": {"auc": 0.1, "recall": 0.1}})
+    client.delete_registered_model_alias.side_effect = MlflowException("registry down")
+    monkeypatch.setattr(promote, "_client", lambda: client)
+    _patch_aliases(monkeypatch, {promote.CANDIDATE: _version("2", "candidate-run")})
+
+    assert not promote.gate1_candidate("churn", GATE).decision.accepted
 
 
 def test_gate1_rejects_missing_metric(monkeypatch):
@@ -179,6 +188,7 @@ def test_promotion_updates_previous_then_production(monkeypatch):
     assert result.decision.accepted
     client.set_registered_model_alias.assert_any_call("churn", "previous_production", "1")
     client.set_registered_model_alias.assert_any_call("churn", "production", "2")
+    client.delete_registered_model_alias.assert_called_once_with("churn", "staging")
 
 
 def test_promotion_failure_restores_production_and_previous_aliases(monkeypatch):

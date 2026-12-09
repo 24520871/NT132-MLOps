@@ -5,6 +5,10 @@ Serves one or more use cases. Each served use case gets `POST /predict/<usecase>
 `usecases/<usecase>/serving.py`. Which use cases are served: env `SERVE_USECASES`
 (comma list, e.g. `churn,fraud,forecast,recsys`), default `churn` only. The first one listed is
 the primary use case reported by `GET /ready`.
+
+Monitoring hooks (prediction log enabled): an optional `X-Request-ID` header on a prediction is stored in
+the log, and `POST /feedback/<usecase>` later records the real outcome for that id, so the monitor can
+compute recall on served traffic (delayed ground truth).
 """
 import hmac
 import importlib
@@ -22,6 +26,7 @@ from mlops.config import load_config
 from mlops.serving.metrics import UNMATCHED, Metrics
 from mlops.serving.prediction_log import PredictionLog
 from mlops.serving.router import ModelRouter, ModelUnavailable
+from mlops.serving.schemas import FeedbackRequest
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +48,12 @@ def served_usecases(default: str, usecases: list[str] | None = None) -> list[str
     return names or [default]
 
 
+def _check_admin_token(token: str | None) -> None:
+    expected = os.getenv("ADMIN_TOKEN")  # unset/empty = open (local use); set it when the port is reachable
+    if expected and not hmac.compare_digest((token or "").encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Missing or wrong X-Admin-Token.")
+
+
 def _model_or_503(svc: Service):
     try:
         return svc.router.get()
@@ -56,7 +67,7 @@ def _add_predict_route(
     adapter = svc.adapter
     observe = getattr(adapter, "observe", None)  # optional: feeds the churn_* metrics + drift log
 
-    def predict(req):
+    def predict(req, x_request_id=None):
         model, version = _model_or_503(svc)
         try:
             resp = adapter.predict(model, req, svc.cfg, svc.router.model_name, version)
@@ -70,12 +81,26 @@ def _add_predict_route(
             label, probability, prediction = observe(resp)
             metrics.observe_prediction(label, probability)
             if prediction_log:
-                prediction_log.record(req.model_dump(), probability, prediction, svc.router.model_name, version)
+                prediction_log.record(
+                    req.model_dump(), probability, prediction, svc.router.model_name, version, x_request_id
+                )
         return resp
 
     # FastAPI reads the request body model from the signature; it differs per use case.
     predict.__signature__ = inspect.Signature(
-        [inspect.Parameter("req", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=adapter.Request)],
+        [
+            inspect.Parameter("req", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=adapter.Request),
+            inspect.Parameter(
+                "x_request_id",
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=Header(
+                    default=None,
+                    max_length=128,
+                    description="Optional id; send the real outcome later to POST /feedback/<usecase>",
+                ),
+                annotation=str | None,
+            ),
+        ],
         return_annotation=adapter.Response,
     )
     predict.__name__ = f"predict_{svc.name}"
@@ -151,9 +176,7 @@ def create_app(
 
     @app.post("/admin/reload", summary="Re-check the production aliases now (called after promote/rollback)")
     def admin_reload(x_admin_token: str | None = Header(default=None)) -> dict:
-        expected = os.getenv("ADMIN_TOKEN")  # unset/empty = open (local use); set it when the port is reachable
-        if expected and not hmac.compare_digest((x_admin_token or "").encode(), expected.encode()):
-            raise HTTPException(status_code=401, detail="Missing or wrong X-Admin-Token.")
+        _check_admin_token(x_admin_token)
         others: dict[str, str] = {}
         for name, svc in services.items():
             if svc is primary:
@@ -172,6 +195,20 @@ def create_app(
         if others:
             body["usecases"] = others
         return body
+
+    @app.post(
+        "/feedback/{usecase}",
+        summary="Record the real outcome of an earlier prediction (matched by its X-Request-ID)",
+    )
+    def feedback(usecase: str, body: FeedbackRequest, x_admin_token: str | None = Header(default=None)) -> dict:
+        _check_admin_token(x_admin_token)
+        if usecase not in services:
+            raise HTTPException(status_code=404, detail=f"Use case '{usecase}' is not served; served: {names}")
+        if prediction_log is None:
+            raise HTTPException(status_code=503, detail="Prediction logging is disabled (PREDICTION_LOG_PATH unset).")
+        if not prediction_log.record_ground_truth(services[usecase].router.model_name, body.request_id, body.actual):
+            raise HTTPException(status_code=500, detail="Could not store the label; see server logs.")
+        return {"status": "recorded", "request_id": body.request_id}
 
     for svc in services.values():
         _add_predict_route(app, svc, metrics, prediction_log)

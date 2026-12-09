@@ -181,6 +181,12 @@ def gate1_candidate(model_name: str, gate_cfg: dict) -> PromotionResult:
         log.info("Gate 1 accepted %s v%s into staging", model_name, candidate.version)
     else:
         log.warning("Gate 1 rejected %s v%s: %s", model_name, candidate.version, decision.summary())
+        # The verdict is kept in the version's gate1 tags; the alias goes, so `candidate` only ever names a
+        # version that is still waiting for Gate 1. A cleanup failure does not change the rejection.
+        try:
+            client.delete_registered_model_alias(model_name, CANDIDATE)
+        except MlflowException as exc:
+            log.warning("Gate 1 rejected v%s but could not remove the candidate alias: %s", candidate.version, exc)
     return PromotionResult(
         GATE1_TAG,
         decision,
@@ -383,6 +389,12 @@ def promote_staging(model_name: str) -> PromotionResult:
         )
     except MlflowException as tag_error:
         log.warning("Promoted v%s but could not record %s: %s", staged.version, PROMOTED_AT_TAG, tag_error)
+    # The version left staging; `staging` names only a version waiting for Gate 2 / promotion.
+    # (A Gate 2 rejection keeps the alias: `--stage bootstrap` of a new use case needs it.)
+    try:
+        client.delete_registered_model_alias(model_name, STAGING)
+    except MlflowException as alias_error:
+        log.warning("Promoted v%s but could not remove the staging alias: %s", staged.version, alias_error)
 
     decision = GateDecision(True, ["Gate 1 and Gate 2 passed; production alias updated"])
     log.info(
