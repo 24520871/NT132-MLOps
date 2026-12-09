@@ -32,3 +32,19 @@ def test_training_dag_validation_blocks_downstream_tasks():
     assert "reload_api" in promote.downstream_task_ids
     assert gate1.skip_on_exit_code == gate2.skip_on_exit_code == promote.skip_on_exit_code == 1
     assert reload_api.trigger_rule == "all_success"
+
+
+def test_monitoring_dag_computes_drift_before_the_rollback_check():
+    try:
+        from airflow.models import DagBag
+    except (ImportError, ModuleNotFoundError):
+        pytest.skip("full Airflow installation is required for DAG import validation")
+
+    dag_folder = Path(__file__).resolve().parents[2] / "airflow" / "dags"
+    dag = DagBag(dag_folder=str(dag_folder), include_examples=False).get_dag("monitoring_dag")
+    assert dag is not None
+    drift = dag.get_task("compute_drift")
+    check = dag.get_task("check_rollback")
+    assert "observe_drift" in drift.bash_command
+    assert drift.downstream_task_ids == {"check_rollback"}
+    assert check.trigger_rule == "all_done"  # error/latency rollback must not depend on the drift job

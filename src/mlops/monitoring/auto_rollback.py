@@ -2,9 +2,11 @@
 
 Runs inside the post-promote watch window (`rollback.window_hours` after the version's `promoted_at` tag).
 Triggers (thresholds in the use case `config.yaml`, all proposals): 5xx rate or p95 latency above
-`ratio * baseline`, recall drop vs. the gate-time recall, severe drift. Safeguards: one rollback per version,
+`ratio * baseline`, recall drop vs. the gate-time recall. Safeguards: one rollback per version,
 cooldown, and no `previous_production` -> alert only (all enforced by `registry.rollback.rollback_model`).
 Missing, invalid or simulated metrics never trigger a rollback.
+Feature drift is deliberately NOT a rollback trigger: it means the input data changed, which the previous
+model does not fix either. Drift requests retraining instead (`monitoring.trigger_retrain`).
 
 CLI (used by the Airflow `monitoring_dag`): prints one JSON line:
   {"action": "none" | "rolled_back" | "alert_only", "reason": ..., "conditions": [...], ...}
@@ -40,7 +42,6 @@ P95_QUERY = (
     '(rate(api_request_duration_seconds_bucket{endpoint="/predict/churn"}[5m])))'
 )
 REQUESTS_QUERY = "sum(increase(api_requests_total[5m]))"
-SHARE_QUERY = "data_drift_share"
 
 
 @dataclass(frozen=True)
@@ -55,9 +56,7 @@ class RollbackSignals:
     request_count: float | None = None
     error_rate: float | None = None
     p95_seconds: float | None = None
-    drift_detected: float | None = None
-    drift_share: float | None = None
-    drift_simulated: float | None = None
+    drift_simulated: float | None = None   # 1 = labeled metrics come from simulated replay data
     current_recall: float | None = None
     baseline_recall: float | None = None
 
@@ -121,12 +120,8 @@ def evaluate_rollback(signals: RollbackSignals, config: Mapping[str, object]) ->
             conditions.append("p95_latency")
             notes.append(f"p95 {signals.p95_seconds:.3f}s > {base_p95 * lat_ratio:.3f}s")
 
-    # Data/performance triggers ignore simulated replay metrics, like the retrain trigger does.
+    # The performance trigger ignores simulated replay metrics, like the retrain trigger does.
     if signals.drift_simulated == 0.0:
-        max_share = _positive(rollback_cfg, "max_drift_share")
-        if max_share and _finite(signals.drift_share) and signals.drift_share >= max_share:
-            conditions.append("severe_drift")
-            notes.append(f"drift share {signals.drift_share:.2f} >= {max_share:.2f}")
         drop = monitoring_cfg.get("recall_drop_threshold")
         if (
             _finite(drop)
@@ -176,8 +171,6 @@ def collect_rollback_signals(config: Mapping[str, object], prometheus_url: str |
         request_count=_first_value(_query_prometheus(base_url, REQUESTS_QUERY)),
         error_rate=_first_value(_query_prometheus(base_url, ERROR_RATE_QUERY)),
         p95_seconds=_first_value(_query_prometheus(base_url, P95_QUERY)),
-        drift_detected=_first_value(_query_prometheus(base_url, "data_drift_detected")),
-        drift_share=_first_value(_query_prometheus(base_url, SHARE_QUERY)),
         drift_simulated=simulated,
         current_recall=current_recall,
         baseline_recall=_baseline_recall(info, model_name) if current_recall is not None else None,

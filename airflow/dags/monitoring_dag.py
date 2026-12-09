@@ -1,8 +1,14 @@
 """Watch the production model: auto-rollback first, otherwise evaluate retraining.
 
-check_rollback -> branch: rolled_back -> reload_api_after_rollback (retraining waits for the next run)
-                          alert_only  -> alert_rollback_blocked (task fails so the problem is visible)
-                          none        -> evaluate_metrics -> choose_retraining_path -> trigger_training / nothing
+compute_drift -> check_rollback -> branch:
+    rolled_back -> reload_api_after_rollback (retraining waits for the next run)
+    alert_only  -> alert_rollback_blocked (task fails so the problem is visible)
+    none        -> evaluate_metrics -> choose_retraining_path -> trigger_training / nothing
+
+Who reacts to what: 5xx rate, p95 latency or a recall drop inside the post-promote watch window -> rollback
+(the new model is bad). Feature drift, or a recall drop after the window -> retraining (the data changed).
+compute_drift writes the observed drift metrics from the API's prediction log; check_rollback still runs
+when it fails (trigger_rule all_done), because error/latency rollback does not depend on drift.
 """
 import json
 from datetime import datetime, timedelta
@@ -70,11 +76,20 @@ with DAG(
     default_args={"retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["mlops", "monitoring"],
 ) as dag:
+    # The next tasks read drift from Prometheus, which scrapes node-exporter's textfile every 15 s:
+    # wait two scrape intervals so they see this run's result, not the previous one.
+    compute_drift = BashOperator(
+        task_id="compute_drift",
+        bash_command="$MLOPS_PYTHON -m mlops.monitoring.observe_drift churn && sleep ${DRIFT_SCRAPE_WAIT_SECONDS:-35}",
+        retries=0,
+        execution_timeout=timedelta(minutes=5),
+    )
     check_rollback = BashOperator(
         task_id="check_rollback",
         bash_command="$MLOPS_PYTHON -m mlops.monitoring.auto_rollback churn",
         do_xcom_push=True,
         execution_timeout=timedelta(minutes=2),
+        trigger_rule="all_done",
     )
     route_rollback = BranchPythonOperator(
         task_id="route_after_rollback_check",
@@ -112,5 +127,5 @@ with DAG(
     )
     no_retraining_needed = EmptyOperator(task_id="no_retraining_needed")
 
-    check_rollback >> route_rollback >> [reload_api_after_rollback, alert_rollback_blocked, evaluate_metrics]
+    compute_drift >> check_rollback >> route_rollback >> [reload_api_after_rollback, alert_rollback_blocked, evaluate_metrics]
     evaluate_metrics >> choose_path >> [trigger_training, no_retraining_needed]
