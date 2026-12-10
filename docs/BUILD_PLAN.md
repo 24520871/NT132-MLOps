@@ -144,11 +144,11 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [ ] Simulate delayed ground truth by replaying held-out data in time slices; demo script: drift injected -> retrain -> promote -> serve, plus a rollback. (Partly done: `python -m scripts.demo_auto_rollback` replays slices and shows the automatic rollback on a temp registry; the retrain -> promote -> serve part is not scripted yet.)
 
 ## Stage J — CI/CD
-Not yet run on GitHub or against AWS.
+Done 2026-12-10: CI green on GitHub, first CD run deployed to EC2 (runbook "CI/CD (Stage J)").
 - [x] `.github/workflows/ci.yml`: `lint` (ruff, rules pinned in `pyproject.toml`), `test` (pytest, Python 3.12), `dags` (Airflow 2.10.5 DagBag import + `test_dags.py`), `compose` (all compose stacks validate), `images` (docker build api/mlflow/airflow + Trivy, fail on HIGH/CRITICAL with a fix; exceptions in `.trivyignore`).
 - [x] `.github/workflows/cd.yml`: after CI succeeds on `main` (or manual): build + push `mlops-api`/`mlops-trainer`/`mlops-mlflow` to ECR (SHA + `latest`), deploy to EC2 through SSM Run Command, GitHub OIDC -> IAM role (no keys, no SSH). Off until repo variable `CD_ENABLED=true`. Role policies: `infra/github-oidc/`.
-- [ ] Owner steps (J1/J2 in the runbook): OIDC provider + role, `AmazonSSMManagedInstanceCore` on `mlops-ec2-role`, GitHub environment `production` + repo variables, branch protection.
-- [ ] First real CI run green (the `test` job on Linux and the Trivy results are unverified), first CD run deployed; record the result in the runbook.
+- [x] Owner steps (J1/J2 in the runbook): OIDC provider + role (token subject uses GitHub's immutable ids), `AmazonSSMManagedInstanceCore` on `mlops-ec2-role`, GitHub environment `production` with its variables, `CD_ENABLED` as a repository variable (the job-level `if` cannot see environment variables). Branch protection not set (optional).
+- [x] First CI run green after fixes (PR #17; airflow image Trivy is report-only, mlflow FileStore CVE accepted in `.trivyignore`); first CD run (manual) pushed four images and redeployed the 5-file stack on EC2 through SSM.
 
 ## Stage K — Remaining use cases
 Datasets, models and real results: `docs/USECASES.md`.
