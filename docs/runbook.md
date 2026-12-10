@@ -150,9 +150,10 @@ predicted-probability histogram after 9 successful predictions (probability 0.90
 p95-latency and predicted-churn panels under sustained traffic. "Data drift: no data" is expected until the drift/replay script has run.
 
 ### F9. Airflow + monitoring DAG on EC2 (Stage G)
-Adds Airflow (image from ECR, artifacts in S3) to the F8 stack through `docker-compose.airflow.prod.yml`. Status: written, **not yet run on EC2**.
-Memory: the whole stack measured ~5.6 GB locally (`docker stats`, while training), so the t3.large (8 GB) is enough with one webserver
-worker (set in the file) plus swap. Check `docker stats --no-stream` on the instance; move to t3.xlarge only if containers get OOM-killed.
+Adds Airflow (image from ECR, artifacts in S3) to the F8 stack through `docker-compose.airflow.prod.yml`. Status: **run on EC2 on 2026-12-10**
+(steps 1-6 below worked as written: `training_dag` 6/6, drift -> retrain, recall drop -> rollback; `demo_drift` took ~5 min per 600 customers over the Internet).
+Memory: the whole stack used about 4.7 GB of the instance's 7.6 GB with one webserver worker (set in the file) and 4 GB swap (never touched).
+Move to a bigger instance only if containers get OOM-killed.
 1. (laptop) One more ECR repo, then build and push the Airflow image with the same files as F2 (add `-f` for the three Airflow files):
 ```powershell
 aws ecr create-repository --repository-name mlops-airflow --region ap-southeast-2
@@ -216,6 +217,7 @@ Notes
 Verification record (2026-12-07, code of `main`): stack rebuilt with the three files; webserver and scheduler healthy; `ingest_dag`, `training_dag`, `monitoring_dag` imported with no import errors. `training_dag` triggered with `{"usecase": "fraud"}`: all 6 tasks succeeded; fraud v2 (XGBoost, PR-AUC 0.8797) passed Gate 1 against production v1 and Gate 2, became `production`, v1 became `previous_production`; `reload_api` succeeded.
 
 ### Known pitfalls
+- `docker login ... 400 Bad Request` on the laptop: Windows PowerShell 5.1 corrupts the password when `aws ecr get-login-password` is piped into `docker login`. Run that one line in Git Bash (or PowerShell 7); on the EC2 instance it works as written.
 - SSH `Connection timed out`: home IP changed; see F8 step 1. An empty `$MYIP` gives `CIDR block /32 is malformed`.
 - Compose files must be listed in order base, prod, monitoring (`-f ... -f ... -f ...`); `--no-build` because images come from ECR.
 - `exec format error` in a container: image was built for ARM; rebuild with `DOCKER_DEFAULT_PLATFORM=linux/amd64`.
