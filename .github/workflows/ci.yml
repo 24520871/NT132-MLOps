@@ -122,6 +122,9 @@ jobs:
             dockerfile: docker/mlflow/Dockerfile
           - name: airflow
             dockerfile: docker/airflow/Dockerfile
+            # report only (decided 2026-12-10): the findings are in Go binaries shipped by the upstream
+            # apache/airflow base image, which this project cannot patch; Airflow is reachable only through SSH tunnel
+            trivy_exit: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -143,6 +146,6 @@ jobs:
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "1"
+          exit-code: ${{ matrix.trivy_exit || '1' }}
           trivyignores: .trivyignore
           format: table
