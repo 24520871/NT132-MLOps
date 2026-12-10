@@ -1,0 +1,170 @@
+# Stage J: continuous delivery to AWS. Starts only after CI succeeded on a push to main (or by hand).
+#   build the 4 images (api, trainer, mlflow, airflow) -> push to ECR (tags: commit SHA + latest) -> redeploy the EC2 stack through SSM.
+# No long-lived AWS keys: GitHub OIDC -> IAM role. No SSH: the instance's port 22 is closed to GitHub runners,
+# commands go through SSM Run Command. Setup (one time, done by the owner): docs/runbook.md section J.
+#
+# Repository variables (Settings -> Secrets and variables -> Actions -> Variables; none of them is a secret):
+#   CD_ENABLED       "true" to switch CD on (until then the workflow is skipped, so it never fails before AWS is wired up)
+#   AWS_REGION       e.g. ap-southeast-2
+#   AWS_ROLE_ARN     role GitHub assumes (see infra/github-oidc/)
+#   EC2_INSTANCE_ID  target instance for the deploy step; leave unset to only push images
+#   DEPLOY_COMPOSE_FILES  optional, default "-f docker-compose.yml -f docker-compose.prod.yml"; the EC2 stack of runbook F9 needs
+#                    "-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml
+#                     -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml"
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Redeploy the EC2 stack after pushing the images"
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write   # OIDC token for aws-actions/configure-aws-credentials
+  contents: read
+
+# Never two releases at once; a running one is finished, not cancelled.
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # workflow_run also fires for pull requests whose head branch is called "main" (forks), so check the event.
+    # A manual run is limited to main: other branches would overwrite `latest` in ECR with unreviewed code.
+    if: >-
+      vars.CD_ENABLED == 'true' && (
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Create/choose the "production" environment in GitHub to add required reviewers (manual approval) if wanted.
+    # The IAM trust policy in infra/github-oidc/ matches this environment name.
+    environment: production
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      # api and trainer are one Dockerfile (see docker-compose.yml), so one build gets two repositories.
+      - name: Build and push mlops-api + mlops-trainer
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/serving/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/mlops-api:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/mlops-api:latest
+            ${{ steps.ecr.outputs.registry }}/mlops-trainer:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/mlops-trainer:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Build and push mlops-mlflow
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/mlflow/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/mlops-mlflow:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/mlops-mlflow:latest
+          cache-from: type=gha,scope=mlflow
+          cache-to: type=gha,scope=mlflow,mode=max
+
+      - name: Build and push mlops-airflow
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/airflow/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/mlops-airflow:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/mlops-airflow:latest
+          cache-from: type=gha,scope=airflow
+          cache-to: type=gha,scope=airflow,mode=max
+
+      - name: Deploy to EC2 through SSM
+        if: vars.EC2_INSTANCE_ID != '' && (github.event_name != 'workflow_dispatch' || inputs.deploy)
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          # Must list every overlay running on the instance: deploying with fewer files recreates `api` without
+          # the overlay's settings (e.g. the monitoring overlay's prediction log).
+          COMPOSE_FILES: ${{ vars.DEPLOY_COMPOSE_FILES || '-f docker-compose.yml -f docker-compose.prod.yml' }}
+        run: |
+          # The instance is stopped when idle (cost control). Images are already in ECR, so a stopped instance is
+          # not an error: start it later and follow docs/runbook.md F4 (pull + up) to get this version.
+          state=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' --output text)
+          if [ "$state" != "running" ]; then
+            echo "::warning::Instance $INSTANCE_ID is $state; images pushed, deploy skipped."
+            exit 0
+          fi
+
+          # Runs as root on the instance. git runs as the repo owner (ubuntu) to avoid "dubious ownership".
+          # AWS-RunShellScript runs the lines with /bin/sh (dash on Ubuntu), so the script is wrapped in bash.
+          cat > remote.sh <<REMOTE
+          bash <<'EOS'
+          set -euo pipefail
+          cd /home/ubuntu/NT132-MLOps
+          sudo -u ubuntu git fetch --quiet origin main
+          sudo -u ubuntu git reset --hard ${SHA}
+          aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
+          C="docker compose ${COMPOSE_FILES}"
+          \$C pull
+          \$C up -d --no-build
+          for i in \$(seq 1 30); do
+            curl -fsS http://localhost:8000/health && break
+            [ "\$i" = 30 ] && { echo "API did not become healthy"; \$C logs --tail 50 api; exit 1; }
+            sleep 2
+          done
+          curl -sS http://localhost:8000/ready || true   # 503 is expected until a model is promoted
+          \$C ps
+          EOS
+          REMOTE
+
+          jq -n --rawfile s remote.sh '{commands: ($s | split("\n")), executionTimeout: ["1800"]}' > params.json
+          cmd_id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript --comment "cd ${SHA}" \
+            --parameters file://params.json --query 'Command.CommandId' --output text)
+          echo "SSM command: $cmd_id"
+
+          # Poll instead of `aws ssm wait command-executed`: that waiter gives up after ~100 s, shorter than a
+          # cold `compose pull`. Errors right after send-command (invocation not registered yet) are retried.
+          status=Pending
+          for _ in $(seq 1 120); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" \
+            --query '[Status,StandardOutputContent,StandardErrorContent]' --output text || true
+          [ "$status" = Success ] || { echo "::error::Deploy ended with status $status (see output above)"; exit 1; }

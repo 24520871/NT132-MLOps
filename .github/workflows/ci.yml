@@ -1,0 +1,146 @@
+# Stage J: continuous integration. Runs on every PR and on pushes to main.
+#   lint -> ruff | test -> pytest | dags -> Airflow DAG import check | compose -> compose files valid
+#   images -> docker build + Trivy (fails on HIGH/CRITICAL that have a fix)
+# Runs without any secret. The deploy side is cd.yml, which starts only after this workflow succeeds on main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"        # same as the Docker images (xgboost 3.4 needs >= 3.12)
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Ruff (rules and per-file ignores are in pyproject.toml)
+        run: |
+          pip install ruff==0.17.6
+          ruff check . --output-format github
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          pip install -e .
+      - name: Unit + integration tests (MLflow store is a temp dir per test; no AWS, no Docker)
+        run: python -m pytest tests -q -ra
+
+  dags:
+    # Airflow is NOT in requirements.txt (the Airflow image keeps the ML code in a separate venv), so the DAGs
+    # are checked here with the official constraint file. The DAG files import nothing from `mlops`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AIRFLOW_VERSION: "2.10.5"   # keep equal to the base image in docker/airflow/Dockerfile
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install Airflow
+        run: |
+          pip install "apache-airflow==${AIRFLOW_VERSION}" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+          pip install pytest==9.1.1   # outside the constraint file, which pins an older pytest
+      - name: Every DAG imports and is registered
+        run: |
+          python - <<'PY'
+          from airflow.models import DagBag
+
+          bag = DagBag(dag_folder="airflow/dags", include_examples=False)
+          assert not bag.import_errors, bag.import_errors
+          expected = {"ingest_dag", "training_dag", "monitoring_dag"}
+          missing = expected - set(bag.dag_ids)
+          assert not missing, f"DAGs not found: {missing}"
+          print("OK:", sorted(bag.dag_ids))
+          PY
+      - name: DAG structure tests (tests/integration/test_dags.py)
+        # --noconftest: tests/conftest.py imports the ML stack, which is not installed in this job.
+        run: python -m pytest tests/integration/test_dags.py -q -ra --noconftest -p no:cacheprovider
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config for every stack combination
+        run: |
+          cp .env.example .env
+          echo "GRAFANA_ADMIN_PASSWORD=ci-dummy" >> .env       # required by the monitoring overlay
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml config -q
+          ECR_REGISTRY=123456789012.dkr.ecr.ap-southeast-2.amazonaws.com AWS_REGION=ap-southeast-2 S3_BUCKET=ci \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          # the full EC2 stack (runbook F9)
+          ECR_REGISTRY=123456789012.dkr.ecr.ap-southeast-2.amazonaws.com AWS_REGION=ap-southeast-2 S3_BUCKET=ci \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml \
+            -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml config -q
+
+  images:
+    # The trainer image is the same Dockerfile as the API, so it is not built twice.
+    name: images (${{ matrix.name }})   # stable check names for branch protection
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: docker/serving/Dockerfile
+          - name: mlflow
+            dockerfile: docker/mlflow/Dockerfile
+          - name: airflow
+            dockerfile: docker/airflow/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mlops-${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+      - name: Trivy scan (fail on HIGH/CRITICAL with an available fix)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: mlops-${{ matrix.name }}:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+          format: table
