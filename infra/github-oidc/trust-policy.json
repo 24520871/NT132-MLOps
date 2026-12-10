@@ -10,7 +10,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:24520871/NT132-MLOps:environment:production"
+          "token.actions.githubusercontent.com:sub": "repo:24520871@244279566/NT132-MLOps@1436528129:environment:production"
         }
       }
     }
