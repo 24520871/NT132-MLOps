@@ -118,7 +118,7 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [x] Staging lifecycle: `registry/promote.py` runs Gate 1 (`candidate -> staging`), Gate 2 checks, and guarded promotion (`staging -> production`); `training_dag` runs validation -> train -> Gate 1 -> Gate 2 -> promotion -> API reload. Gate 2 requires a production baseline and uses objective signature/load/prediction checks; comparison and latency are informational, so no extra thresholds are configured. Unit and integration tests cover the staged alias flow.
 - [x] API auto-reload: router polls the `production` alias, plus `POST /admin/reload` (token-protected); integration tests cover `/admin/reload` (503 without model, 401 without token). Alias-change polling test not confirmed.
 - [ ] `tests/integration/test_dags.py` exists (validation blocks downstream tasks, passes 2026-12-07); a real Airflow run in Docker with MLflow/registry change is NOT yet verified.
-- [ ] Redeploy to EC2 and re-verify.
+- [ ] Redeploy to EC2 and re-verify. Prepared 2026-12-10: `docker-compose.airflow.prod.yml` (ECR image, S3 artifacts, 1 webserver worker) + runbook F9; merged config validated with `docker compose config`, not run on EC2. Local peak RAM ~5.6 GB, so t3.large + swap should do.
 
 ## Stage H — Monitoring
 - [x] API metrics (`serving/metrics.py`): request rate, latency, errors; prediction logging (`prediction_log.py`).
