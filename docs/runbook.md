@@ -358,6 +358,7 @@ If step 4 stays empty: on the instance run `sudo snap list amazon-ssm-agent` (or
 ### Known limits
 - `docker-compose.prod.yml` pulls `:latest`; the SHA tag is kept in ECR for traceability, but there is no one-click "deploy SHA X".
 - CD builds and pushes four images (`mlops-api`, `mlops-trainer`, `mlops-mlflow`, `mlops-airflow`); which overlays are redeployed is decided only by `DEPLOY_COMPOSE_FILES` (J2). The `mlops-airflow` ECR repository and its push permission must exist before the first run (F9, `infra/github-oidc/permissions-policy.json`).
+- Trivy on the `airflow` image is report-only (decided 2026-12-10): its HIGH findings are in Go binaries of the upstream `apache/airflow` base image, which only a base-image bump can fix. `api` and `mlflow` still fail on fixable HIGH/CRITICAL (their Dockerfiles run `apt-get upgrade`); the accepted mlflow CVE is explained in `.trivyignore`.
 - Trivy results depend on the CVE database at run time; a new HIGH CVE can turn a green `main` red without a code change. That is intended; fix the dependency or document the exception.
 - `tests/unit/test_trigger_retrain.py` has an Airflow test that is skipped in the `test` job (Airflow is not installed there); the `dags` job covers the DAG imports instead.
 - ruff runs with the classic rule set (`E4,E7,E9,F`, see `pyproject.toml`); three existing findings in other members' files are ignored per file until their owners fix them.

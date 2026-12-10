@@ -2,3 +2,8 @@
 # every entry is an accepted risk that the team must be able to justify in the report.
 # Example:
 #   CVE-2099-0000  # not reachable: package only used at build time, review 2027-01-31
+
+# mlflow 3.17.2, fixed in 3.18.0: arbitrary file write through the FileStore backend (path traversal).
+# Not reachable here: the server uses the Postgres backend store (docker-compose.yml) and the local MVP uses SQLite;
+# FileStore is never configured. Upgrade mlflow together with the next dependency refresh. Review 2027-01-31.
+CVE-2026-53995

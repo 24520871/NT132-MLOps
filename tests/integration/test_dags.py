@@ -30,7 +30,10 @@ def test_training_dag_validation_blocks_downstream_tasks():
     assert "gate2_check" in gate1.downstream_task_ids
     assert "promote_production" in gate2.downstream_task_ids
     assert "reload_api" in promote.downstream_task_ids
-    assert gate1.skip_on_exit_code == gate2.skip_on_exit_code == promote.skip_on_exit_code == 1
+    # Airflow 2.10 stores skip_on_exit_code as a list, older versions as the int that was passed in
+    skip_codes = [[t.skip_on_exit_code] if isinstance(t.skip_on_exit_code, int) else list(t.skip_on_exit_code)
+                  for t in (gate1, gate2, promote)]
+    assert skip_codes == [[1], [1], [1]]
     assert reload_api.trigger_rule == "all_success"
 
 

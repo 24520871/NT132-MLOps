@@ -1,8 +1,8 @@
 # Shared image for the API and the trainer (same libs => models load identically).
 FROM python:3.12-slim
 
-# libgomp1: OpenMP runtime needed by xgboost on slim images
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+# upgrade: pick up Debian security fixes (e.g. openssl) newer than the base image; libgomp1: OpenMP for xgboost
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
