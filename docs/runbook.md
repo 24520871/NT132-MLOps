@@ -343,8 +343,8 @@ If step 4 stays empty: on the instance run `sudo snap list amazon-ssm-agent` (or
 ### J2. GitHub settings (browser, repo owner)
 1. Settings -> Environments -> New environment `production` (optionally add yourself as required reviewer to approve every deploy; the name must match the trust policy).
 2. Settings -> Secrets and variables -> Actions -> **Variables** (not secrets): `AWS_REGION`, `AWS_ROLE_ARN`, `EC2_INSTANCE_ID`, and last `CD_ENABLED=true`.
-   If the monitoring overlay runs on the instance (F8), also set `DEPLOY_COMPOSE_FILES=-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml`;
-   otherwise a deploy recreates `api` without the prediction log. The deploy runs as root through SSM, so `aws`, `docker` and `curl` must be on root's PATH (check once: `sudo bash -lc 'which aws docker curl'`).
+   The EC2 stack of F9 (monitoring + Airflow) needs `DEPLOY_COMPOSE_FILES=-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml`;
+   with fewer files a deploy recreates `api` without the prediction log and leaves Airflow on its old image. The deploy runs as root through SSM, so `aws`, `docker` and `curl` must be on root's PATH (check once: `sudo bash -lc 'which aws docker curl'`).
 3. Settings -> Branches -> protect `main`: require a pull request and the status checks `lint`, `test`, `dags`, `compose`, `images (api)`, `images (mlflow)`, `images (airflow)`.
 4. The repo must be cloned on the instance at `/home/ubuntu/NT132-MLOps` with a working `.env` (F4). A private repo needs a deploy key or token on the instance for `git fetch`; the public repo needs nothing.
 
@@ -357,7 +357,7 @@ If step 4 stays empty: on the instance run `sudo snap list amazon-ssm-agent` (or
 
 ### Known limits
 - `docker-compose.prod.yml` pulls `:latest`; the SHA tag is kept in ECR for traceability, but there is no one-click "deploy SHA X".
-- The monitoring and Airflow overlays are not redeployed by CD (the Airflow image is only built and scanned in CI; it is not in ECR yet). Add them to the deploy script when Stage G is deployed on EC2.
+- CD builds and pushes four images (`mlops-api`, `mlops-trainer`, `mlops-mlflow`, `mlops-airflow`); which overlays are redeployed is decided only by `DEPLOY_COMPOSE_FILES` (J2). The `mlops-airflow` ECR repository and its push permission must exist before the first run (F9, `infra/github-oidc/permissions-policy.json`).
 - Trivy results depend on the CVE database at run time; a new HIGH CVE can turn a green `main` red without a code change. That is intended; fix the dependency or document the exception.
 - `tests/unit/test_trigger_retrain.py` has an Airflow test that is skipped in the `test` job (Airflow is not installed there); the `dags` job covers the DAG imports instead.
 - ruff runs with the classic rule set (`E4,E7,E9,F`, see `pyproject.toml`); three existing findings in other members' files are ignored per file until their owners fix them.
