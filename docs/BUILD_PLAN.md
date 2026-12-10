@@ -113,11 +113,11 @@ Status 2026-11-23: deploy + smoke-test done (`/predict/churn` from the laptop re
 
 ## Stage G — Airflow orchestration
 Goal: training runs as an Airflow DAG instead of a manual command.
-- [ ] `docker/airflow/Dockerfile`, Airflow in compose (pick version, LocalExecutor, Postgres metadata DB). Likely needs t3.xlarge on EC2 — confirm RAM before deploying.
-- [ ] `airflow/dags/ingest_dag.py` (validate data) and `training_dag.py`: ingest/validate -> train -> evaluate -> quality gate -> promote/reject. Run the training step in the separate trainer container (DockerOperator/BashOperator), not Airflow's own Python env, to avoid dependency clashes.
+- [x] `docker/airflow/Dockerfile` (Airflow 2.10.5, LocalExecutor, own Postgres metadata DB) in `docker-compose.airflow.yml`. RAM measured: ~5.6 GB peak locally, ~4.7 GB on EC2, so the 8 GB instance + swap is enough (no t3.xlarge).
+- [x] `airflow/dags/ingest_dag.py` (validate data) and `training_dag.py`: validate -> train/evaluate -> Gate 1 -> Gate 2 -> promote -> reload API; a gate rejection ends as "skipped". The ML code runs through BashOperator in a separate venv inside the Airflow image (`$MLOPS_PYTHON`), not a separate trainer container, which also avoids the dependency clash.
 - [x] Staging lifecycle: `registry/promote.py` runs Gate 1 (`candidate -> staging`), Gate 2 checks, and guarded promotion (`staging -> production`); `training_dag` runs validation -> train -> Gate 1 -> Gate 2 -> promotion -> API reload. Gate 2 requires a production baseline and uses objective signature/load/prediction checks; comparison and latency are informational, so no extra thresholds are configured. Unit and integration tests cover the staged alias flow.
 - [x] API auto-reload: router polls the `production` alias, plus `POST /admin/reload` (token-protected); integration tests cover `/admin/reload` (503 without model, 401 without token). Alias-change polling test not confirmed.
-- [ ] `tests/integration/test_dags.py` exists (validation blocks downstream tasks, passes 2026-12-07); a real Airflow run in Docker with MLflow/registry change is NOT yet verified.
+- [x] `tests/integration/test_dags.py` (DAG structure; runs in the CI `dags` job); real Airflow runs with registry changes verified in Docker on 2026-12-09 (Stage I) and on EC2 on 2026-12-10 (below).
 - [x] Redeploy to EC2 and re-verify (2026-12-10): `docker-compose.airflow.prod.yml` (ECR image, S3 artifacts, 1 webserver worker) + runbook F9. On the instance (7.6 GB RAM, 4 GB swap added): 5-file stack up, 3 DAGs import clean, `training_dag` 6/6 green (churn v2 promoted, v1 `previous_production`, API reloaded, model files in S3). RAM used about 4.7 GB with the whole stack, swap untouched. The Airflow image and the rebuilt `mlops-api` image were pushed to ECR by hand (CI/CD not done yet).
 - [x] Monitoring loop on EC2 (2026-12-10, `scripts/demo_drift` from the laptop, 600 customers per mode): `shifted` -> drift share 0.58 -> `monitoring_dag` triggered `training_dag` -> v3 served; `recall_drop` -> recall 0.0 vs gate 0.7647 -> automatic rollback v4 -> v3, API reloaded. (v4 came from an extra hourly retrain: the accepted limitation above.)
 
@@ -131,7 +131,7 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [x] Verified normal vs shifted replay; shifted features set `data_drift_detected=1` in Prometheus.
 
 ## Stage I — Automated retraining + rollback
-- [x] (code + unit tests; not run end to end) `monitoring/trigger_retrain.py`: drift/performance decay above threshold -> trigger `training_dag` -> gate vs. production -> promote or reject.
+- [x] (code + unit tests; run end to end in Airflow 2026-12-09/10) `monitoring/trigger_retrain.py`: drift/performance decay above threshold -> trigger `training_dag` -> gate vs. production -> promote or reject.
 - [x] (code + unit tests) `registry/rollback.py`: repoint `production` to `previous_production`, tag the bad version `rolled_back=true` + reason, block its auto re-promotion, call `/admin/reload`. Manual CLI plus callable from the DAG.
 - [x] (code + unit tests; run in Airflow/Docker 2026-12-09) Automatic rollback: `promote` tags `promoted_at`; `monitoring/auto_rollback.py` decides inside the watch window (`rollback.window_hours`, default 24 h) on 5xx rate / p95 latency > ratio x fixed baseline, recall drop vs. gate-time (drift share removed 2026-12-09, see Decisions); `monitoring_dag` runs `compute_drift`, then `check_rollback`, then reload API, or alert (task fails) when blocked (no `previous_production`, cooldown, already rolled back). Simulated metrics never trigger it. Thresholds in `config.yaml` are proposals; no Slack/email alert yet (failed Airflow task only).
 - [x] Tests: rollback restores the previous version; blocked re-promotion; no-previous case; cooldown.
@@ -141,7 +141,7 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 - [x] Demo traffic `scripts/demo_drift.py` (`normal` / `shifted` / `recall_drop`, real held-out customers + their real labels, inputs changed on purpose). Verified in Airflow on Docker 2026-12-09: normal -> recall 0.7647 = gate value, nothing happens; recall_drop -> recall 0.048 -> rollback v8 -> v7; shifted -> drift 0.53 -> retrain -> new version served. Demo order: shifted before recall_drop (one retrain per production version and condition).
 - [x] Aliases: a Gate 1 rejection removes `candidate`; a promotion removes `staging` (a Gate 2 rejection keeps it for `--stage bootstrap`).
 - Known limitation (accepted, academic scope): while drift persists, each hourly `monitoring_dag` run retrains once more (every retrain is a new version, so the per-version dedupe does not stop it). Keep `monitoring_dag` paused outside demos.
-- [ ] Simulate delayed ground truth by replaying held-out data in time slices; demo script: drift injected -> retrain -> promote -> serve, plus a rollback. (Partly done: `python -m scripts.demo_auto_rollback` replays slices and shows the automatic rollback on a temp registry; the retrain -> promote -> serve part is not scripted yet.)
+- [x] Delayed ground truth and demo: `scripts/demo_drift.py` sends held-out customers, then their real labels through `/feedback`; drift -> retrain -> promote -> serve and the rollback were both shown in Airflow on Docker (2026-12-09) and on EC2 (2026-12-10). `scripts/demo_auto_rollback` (time-sliced replay on a temp registry) remains as an offline rollback demo.
 
 ## Stage J — CI/CD
 Done 2026-12-10: CI green on GitHub, first CD run deployed to EC2 (runbook "CI/CD (Stage J)").
@@ -174,7 +174,6 @@ Datasets, models and real results: `docs/USECASES.md`.
 - [ ] Confirm gate thresholds (default AUC >= 0.80, recall >= 0.60); Gate 2 and rollback thresholds are proposals (recall drop 0.05, latency 2x, 24 h window)
 - [x] Decided 2026-11-15 (dashboard-first, no AWS yet): **order E -> H**, with **F deferred** (not dropped) and **G deferred** until after the dashboard works. Staging/Gate 2/rollback stay in G and I (not pulled forward). Drift runs as a script until Airflow exists. Task split for 3 people: `docs/TASKS_DASHBOARD.md`. Stage H tasks may start in parallel with E on code that needs no Docker (metrics, drift, replay); running Prometheus/Grafana needs E first.
 - [x] Decided 2026-11-12: add `staging` alias + Gate 2, automatic rollback, automatic checks only (plan/diagram updated; code in Stages G and I)
-- [ ] `git init` — user said NOT YET (DVC runs with `--no-scm`)
 - [x] Old synthetic `mlflow.db` deleted
 
 ## Progress log
