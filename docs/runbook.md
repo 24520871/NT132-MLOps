@@ -149,8 +149,55 @@ Verification record (2026-11-23): Prometheus targets `api`, `node`, `prometheus`
 predicted-probability histogram after 9 successful predictions (probability 0.9033, model v1). **Not yet confirmed:** the request-rate,
 p95-latency and predicted-churn panels under sustained traffic. "Data drift: no data" is expected until the drift/replay script has run.
 
+### F9. Airflow + monitoring DAG on EC2 (Stage G)
+Adds Airflow (image from ECR, artifacts in S3) to the F8 stack through `docker-compose.airflow.prod.yml`. Status: written, **not yet run on EC2**.
+Memory: the whole stack measured ~5.6 GB locally (`docker stats`, while training), so the t3.large (8 GB) is enough with one webserver
+worker (set in the file) plus swap. Check `docker stats --no-stream` on the instance; move to t3.xlarge only if containers get OOM-killed.
+1. (laptop) One more ECR repo, then build and push the Airflow image with the same files as F2 (add `-f` for the three Airflow files):
+```powershell
+aws ecr create-repository --repository-name mlops-airflow --region ap-southeast-2
+$F = "-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml".Split(' ')
+aws ecr get-login-password --region ap-southeast-2 | docker login --username AWS --password-stdin 454328770846.dkr.ecr.ap-southeast-2.amazonaws.com
+docker compose @F build api airflow-scheduler
+docker compose @F push api airflow-scheduler
+```
+   The F2 `mlops-api` image must be rebuilt too: it now has `POST /feedback` and the `X-Request-ID` header the demo script uses.
+2. (ec2) Swap, latest code, `.env`, folders:
+```bash
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+cd ~/NT132-MLOps && git fetch origin && git checkout main && git reset --hard origin/main
+nano .env     # add AIRFLOW_DB_PASSWORD, AIRFLOW_ADMIN_PASSWORD, AIRFLOW_SECRET_KEY (your own values; never paste them in chat)
+mkdir -p reports/prediction_log reports/metrics reports/drift && chmod -R 777 reports
+```
+3. (ec2) Start all five files (pull first; the scheduler depends on `prometheus`, hence the monitoring overlay):
+```bash
+F="-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml"
+aws ecr get-login-password --region ap-southeast-2 | docker login --username AWS --password-stdin 454328770846.dkr.ecr.ap-southeast-2.amazonaws.com
+docker compose $F pull && docker compose $F up -d --no-build && docker compose $F ps
+docker compose $F exec -T airflow-scheduler airflow dags list-import-errors     # expect: No data found
+docker stats --no-stream
+```
+4. (ec2) First production model if `/ready` is not ready (fresh registry), from inside the scheduler container:
+```bash
+docker compose $F exec -T airflow-scheduler bash -c '$MLOPS_PYTHON -m usecases.churn.train && $MLOPS_PYTHON -m mlops.registry.promote churn --stage gate1 && $MLOPS_PYTHON -m mlops.registry.promote churn --stage bootstrap'
+```
+5. (laptop) Tunnel to the Airflow UI (`:8080`, user `admin`), unpause and trigger `training_dag`; expect 6 green tasks and a new version on `production`:
+```powershell
+ssh -i $HOME\.ssh\mlops-key.pem -L 8080:localhost:8080 -L 3000:localhost:3000 ubuntu@<EC2_PUBLIC_IP>
+```
+6. (laptop) Demo of the monitoring loop against the instance (real held-out customers + labels, inputs changed on purpose). Run `shifted`
+   first (retrain), `recall_drop` after (rollback), triggering `monitoring_dag` in the UI after each; keep `monitoring_dag` paused between demos:
+```powershell
+.venv\Scripts\python -m scripts.demo_drift normal --api-url http://<EC2_PUBLIC_IP>:8000
+.venv\Scripts\python -m scripts.demo_drift shifted --api-url http://<EC2_PUBLIC_IP>:8000
+.venv\Scripts\python -m scripts.demo_drift recall_drop --api-url http://<EC2_PUBLIC_IP>:8000
+```
+   If `ADMIN_TOKEN` is set in the instance's `.env`, export the same value as `ADMIN_TOKEN` in the laptop shell first (the script sends it to `/feedback`).
+7. Stop the instance when done (F7).
+
 ## Airflow (Stage G) — local, docker compose overlay
-Not deployed on EC2 yet. Needs Docker Desktop running. Setup details: section "Local Airflow (Stage G infrastructure)" below.
+Local run (Docker Desktop). On EC2 see F9 above. Setup details: section "Local Airflow (Stage G infrastructure)" below.
 1. Add to `.env` (see `.env.example`): `AIRFLOW_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY` (your own values).
 2. Start all three files together (the scheduler depends on `prometheus`): `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml up -d --build` (first build installs the ML stack into the image's `mlops-venv`, several minutes).
 3. Open `http://localhost:8080` (user `admin`). DAGs are created paused: unpause `training_dag`, then "Trigger DAG" (optionally with config `{"usecase": "fraud"}`; default `churn`).
@@ -162,7 +209,7 @@ Notes
 - Gate 2 needs a production baseline: a use case with no production model is rejected there. Bootstrap its first version once by hand (`python -m mlops.registry.promote <usecase> --stage gate1`, then `--stage bootstrap`).
 - `reload_api` reloads every use case listed in `SERVE_USECASES` (default `churn` only).
 - Task logs: Airflow UI, or the `airflowlogs` volume. Airflow's metadata is in its own `airflow-db` Postgres (volume `airflowdb`).
-- Memory: Airflow adds about 2 GB; on EC2 use >= t3.xlarge and add the Airflow services to a prod override (ECR image, S3 artifact root) first.
+- Memory: Airflow adds about 2.5 GB (measured whole stack ~5.6 GB while training); the EC2 override is `docker-compose.airflow.prod.yml` (F9).
 - Without Airflow the same flow still works: `docker compose --profile train run --rm trainer`.
 - Containers created before the project folder moved keep bind mounts to the old path (Prometheus then cannot read its config, the webserver exits). Recreate them with the `up -d --build` command above.
 

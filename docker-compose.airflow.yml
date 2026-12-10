@@ -4,7 +4,8 @@
 # Needs in .env (see .env.example): AIRFLOW_DB_PASSWORD, AIRFLOW_ADMIN_PASSWORD, AIRFLOW_SECRET_KEY.
 # Airflow's metadata lives in its own Postgres (airflow-db), separate from MLflow's, so an existing `pgdata` volume is untouched.
 # Training runs inside this image's own venv (see docker/airflow/Dockerfile), reading ./data and sharing the MLflow artifact volume.
-# Memory: webserver + scheduler need about 2 GB on top of the base stack; on EC2 prefer >= t3.xlarge (not deployed yet).
+# Memory: webserver + scheduler need about 2.5 GB on top of the base stack (whole stack ~5.6 GB while training).
+# On EC2 add docker-compose.airflow.prod.yml (ECR image, S3 artifacts): runbook F9.
 x-airflow: &airflow
   build:
     context: .

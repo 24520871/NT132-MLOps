@@ -1,0 +1,31 @@
+# Stage G on EC2: Airflow from ECR, MLflow artifacts on S3. Put it after the other files; it overrides docker-compose.airflow.yml.
+#   F="-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml"
+#   docker compose $F pull && docker compose $F up -d --no-build
+# Build + push from the laptop with the same files (`build airflow-scheduler`, then `push airflow-scheduler`).
+# Needs in .env on the instance: ECR_REGISTRY, AWS_REGION, S3_BUCKET, AIRFLOW_DB_PASSWORD, AIRFLOW_ADMIN_PASSWORD,
+# AIRFLOW_SECRET_KEY (your own values). No AWS keys: boto3 in the Airflow venv uses the EC2 instance role.
+# One webserver worker keeps Airflow near 2.5 GB, so a t3.large (8 GB) is enough (measured ~5.6 GB for the whole stack).
+# Airflow UI stays on 127.0.0.1:8080 of the instance: reach it with  ssh -L 8080:localhost:8080 ubuntu@<ip>.
+x-airflow-prod: &airflow-prod
+  image: ${ECR_REGISTRY:?set ECR_REGISTRY in .env}/mlops-airflow:latest
+  platform: linux/amd64
+  restart: unless-stopped
+  environment:
+    AWS_DEFAULT_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+    MLFLOW_ARTIFACT_ROOT: s3://${S3_BUCKET:?set S3_BUCKET in .env}/mlflow-artifacts
+    AIRFLOW__WEBSERVER__WORKERS: "1"
+
+services:
+  airflow-db:
+    restart: unless-stopped
+
+  # One-shot: no restart policy, only the image changes.
+  airflow-init:
+    image: ${ECR_REGISTRY}/mlops-airflow:latest
+    platform: linux/amd64
+
+  airflow-webserver:
+    <<: *airflow-prod
+
+  airflow-scheduler:
+    <<: *airflow-prod
