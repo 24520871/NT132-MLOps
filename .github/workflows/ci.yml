@@ -70,6 +70,8 @@ jobs:
           pip install "apache-airflow==${AIRFLOW_VERSION}" \
             --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
           pip install pytest==9.1.1   # outside the constraint file, which pins an older pytest
+      - name: Create the empty Airflow metadata DB (DagBag.get_dag reads it)
+        run: airflow db migrate
       - name: Every DAG imports and is registered
         run: |
           python - <<'PY'
@@ -135,7 +137,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
       - name: Trivy scan (fail on HIGH/CRITICAL with an available fix)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.33.1
         with:
           image-ref: mlops-${{ matrix.name }}:ci
           scanners: vuln
