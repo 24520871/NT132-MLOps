@@ -82,6 +82,61 @@ def test_empty_log_is_insufficient(tmp_path):
     assert out["status"] == "insufficient_data" and out["rows"] == 0
 
 
+def _labeled(frame, actual, prediction, version="1"):
+    log = _log(frame)
+    log["request_id"] = [f"r{i}" for i in range(len(log))]
+    log["model_version"] = version
+    log["prediction"] = prediction
+    log["probability"] = [0.9 if p else 0.1 for p in prediction]
+    truth = pd.DataFrame(
+        {"ts": log["ts"], "model_name": "churn", "request_id": log["request_id"], "actual": actual}
+    )
+    return log, truth
+
+
+def test_recall_is_computed_from_labels_joined_on_request_id(tmp_path):
+    n = 200
+    actual = [1] * 100 + [0] * 100
+    prediction = [1] * 60 + [0] * 40 + [0] * 100  # 60 of 100 churners caught -> recall 0.6
+    log, truth = _labeled(_reference(n, seed=6), actual, prediction)
+    out = observe(_reference(), log, CONFIG, tmp_path / "d.prom", tmp_path / "r.html", ground_truth=truth)
+    assert out["labeled_rows"] == 200 and out["recall"] == 0.6
+    assert _metrics(tmp_path / "d.prom")["model_recall"] == 0.6
+
+
+def test_recall_uses_only_the_newest_served_version(tmp_path):
+    old_log, old_truth = _labeled(_reference(100, seed=7), [1] * 100, [0] * 100, version="1")
+    new_log, new_truth = _labeled(_reference(100, seed=8), [1] * 100, [1] * 100, version="2")
+    new_log["ts"] = new_log["ts"] + timedelta(hours=1)
+    new_log["request_id"] = "n" + new_log["request_id"]
+    new_truth["request_id"] = "n" + new_truth["request_id"]
+    out = observe(
+        _reference(), pd.concat([old_log, new_log]), CONFIG, tmp_path / "d.prom", tmp_path / "r.html",
+        ground_truth=pd.concat([old_truth, new_truth]),
+    )
+    assert out["labeled_rows"] == 100 and out["recall"] == 1.0  # v1's misses are not blamed on v2
+
+
+def test_recall_window_is_larger_than_the_drift_window(tmp_path):
+    early_log, early_truth = _labeled(_reference(300, seed=10), [1] * 300, [0] * 300)  # 300 misses
+    late_log, late_truth = _labeled(_reference(200, seed=11), [1] * 200, [1] * 200)    # 200 hits
+    late_log["ts"] = late_log["ts"] + timedelta(hours=1)
+    late_log["request_id"] = "l" + late_log["request_id"]
+    late_truth["request_id"] = "l" + late_truth["request_id"]
+    out = observe(  # drift window = 200 rows (CONFIG); recall window default 1500 sees all 500
+        _reference(), pd.concat([early_log, late_log]), CONFIG, tmp_path / "d.prom", tmp_path / "r.html",
+        ground_truth=pd.concat([early_truth, late_truth]),
+    )
+    assert out["rows"] == 200 and out["labeled_rows"] == 500 and out["recall"] == 0.4
+
+
+def test_too_few_labels_export_no_recall(tmp_path):
+    log, truth = _labeled(_reference(200, seed=9), [1] * 200, [1] * 200)
+    out = observe(_reference(), log, CONFIG, tmp_path / "d.prom", tmp_path / "r.html", ground_truth=truth.head(10))
+    assert out["recall"] is None and "need 50" in out["performance_note"]
+    assert "model_recall" not in _metrics(tmp_path / "d.prom")
+
+
 def test_log_missing_a_feature_fails_loudly():
     with pytest.raises(ValueError, match="no column"):
         recent_requests(_log(_reference()).drop(columns="tenure"), "churn", ["tenure"], 10)

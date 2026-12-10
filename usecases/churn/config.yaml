@@ -34,6 +34,8 @@ monitoring:
   drift_window_rows: 500            # compare the last N logged requests
   drift_min_rows: 100               # fewer requests = unknown (no drift metric), never "no drift"
   drift_share_threshold: 0.5        # dataset-level drift when this share of features drifted
+  performance_min_rows: 50          # recall/AUC need this many labeled requests (POST /feedback) of the served version
+  performance_window_rows: 1500     # recall over the last N requests: 500 (~130 churners) is too noisy for a 0.05 drop
 
 rollback:
   cooldown_seconds: 3600           # one hour between rollbacks

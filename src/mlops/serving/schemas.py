@@ -65,3 +65,15 @@ class PredictionResponse(BaseModel):
     threshold: float
     model_name: str
     model_version: str
+
+
+class FeedbackRequest(BaseModel):
+    """Delayed ground truth for one earlier prediction, matched by the X-Request-ID sent with it."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"example": {"request_id": "7590-VHVEG-demo1", "actual": 1}},
+    )
+
+    request_id: str = Field(min_length=1, max_length=128, description="X-Request-ID of the prediction")
+    actual: Literal[0, 1] = Field(description="What really happened (churn: 1 = the customer left)")
