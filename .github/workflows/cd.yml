@@ -1,5 +1,5 @@
 # Stage J: continuous delivery to AWS. Starts only after CI succeeded on a push to main (or by hand).
-#   build the 3 images -> push to ECR (tags: commit SHA + latest) -> redeploy the EC2 stack through SSM.
+#   build the 4 images (api, trainer, mlflow, airflow) -> push to ECR (tags: commit SHA + latest) -> redeploy the EC2 stack through SSM.
 # No long-lived AWS keys: GitHub OIDC -> IAM role. No SSH: the instance's port 22 is closed to GitHub runners,
 # commands go through SSM Run Command. Setup (one time, done by the owner): docs/runbook.md section J.
 #
@@ -8,8 +8,9 @@
 #   AWS_REGION       e.g. ap-southeast-2
 #   AWS_ROLE_ARN     role GitHub assumes (see infra/github-oidc/)
 #   EC2_INSTANCE_ID  target instance for the deploy step; leave unset to only push images
-#   DEPLOY_COMPOSE_FILES  optional, default "-f docker-compose.yml -f docker-compose.prod.yml"; add
-#                    "-f docker-compose.monitoring.yml" when the monitoring overlay runs on the instance (runbook F8)
+#   DEPLOY_COMPOSE_FILES  optional, default "-f docker-compose.yml -f docker-compose.prod.yml"; the EC2 stack of runbook F9 needs
+#                    "-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml
+#                     -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml"
 name: CD
 
 on:
@@ -94,6 +95,20 @@ jobs:
             ${{ steps.ecr.outputs.registry }}/mlops-mlflow:latest
           cache-from: type=gha,scope=mlflow
           cache-to: type=gha,scope=mlflow,mode=max
+
+      - name: Build and push mlops-airflow
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/airflow/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/mlops-airflow:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/mlops-airflow:latest
+          cache-from: type=gha,scope=airflow
+          cache-to: type=gha,scope=airflow,mode=max
 
       - name: Deploy to EC2 through SSM
         if: vars.EC2_INSTANCE_ID != '' && (github.event_name != 'workflow_dispatch' || inputs.deploy)

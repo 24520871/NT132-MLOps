@@ -22,6 +22,7 @@
       "Resource": [
         "arn:aws:ecr:<REGION>:<ACCOUNT_ID>:repository/mlops-api",
         "arn:aws:ecr:<REGION>:<ACCOUNT_ID>:repository/mlops-mlflow",
+        "arn:aws:ecr:<REGION>:<ACCOUNT_ID>:repository/mlops-airflow",
         "arn:aws:ecr:<REGION>:<ACCOUNT_ID>:repository/mlops-trainer"
       ]
     },

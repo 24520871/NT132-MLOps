@@ -100,6 +100,10 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml config -q
           ECR_REGISTRY=123456789012.dkr.ecr.ap-southeast-2.amazonaws.com AWS_REGION=ap-southeast-2 S3_BUCKET=ci \
             docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          # the full EC2 stack (runbook F9)
+          ECR_REGISTRY=123456789012.dkr.ecr.ap-southeast-2.amazonaws.com AWS_REGION=ap-southeast-2 S3_BUCKET=ci \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml \
+            -f docker-compose.airflow.yml -f docker-compose.airflow.prod.yml config -q
 
   images:
     # The trainer image is the same Dockerfile as the API, so it is not built twice.
