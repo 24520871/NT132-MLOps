@@ -137,7 +137,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
       - name: Trivy scan (fail on HIGH/CRITICAL with an available fix)
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: mlops-${{ matrix.name }}:ci
           scanners: vuln
