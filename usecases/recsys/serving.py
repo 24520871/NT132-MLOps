@@ -1,6 +1,8 @@
 """Recsys serving adapter: POST /predict/recsys -> top-k movies the user has not rated yet."""
 from pydantic import BaseModel, ConfigDict, Field
 
+from mlops.serving.metrics import Observation
+
 SUMMARY = "Recommend movies for a user"
 
 
@@ -34,3 +36,8 @@ def predict(model, req: Request, cfg: dict, model_name: str, version: str) -> Re
         model_name=model_name,
         model_version=version,
     )
+
+
+def summarize(resp: Response) -> Observation:
+    """Per-use-case Grafana metrics: known user vs cold start (popularity fallback)."""
+    return Observation(label="known_user" if resp.known_user else "cold_start")

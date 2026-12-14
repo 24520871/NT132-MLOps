@@ -11,6 +11,7 @@ from mlops.data.check import validate_dataset
 from mlops.data.validation import DataValidationError
 from mlops.registry.promote import bootstrap_production, gate1_candidate
 from mlops.serving.app import create_app
+from tests.integration.test_api_metrics import value
 from mlops.training.runner import run_training
 from usecases.recsys import data
 from usecases.recsys.model import PopularityRecommender, SVDRecommender, build_models
@@ -89,5 +90,7 @@ def test_train_bootstrap_and_serve(mlflow_store, recsys_cfg):
     assert body["recommendations"][0]["title"].startswith("Movie ")
     cold = api.post("/predict/recsys", json={"user_id": 5000}).json()
     assert not cold["known_user"] and len(cold["recommendations"]) == 10
+    assert value(api, "predictions_total", usecase="recsys", label="known_user") == 1
+    assert value(api, "predictions_total", usecase="recsys", label="cold_start") == 1
     assert api.post("/predict/recsys", json={"user_id": 0}).status_code == 422
     assert api.post("/predict/recsys", json={"user_id": 1, "k": 500}).status_code == 422

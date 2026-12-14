@@ -6,6 +6,7 @@ import pandas as pd
 
 from mlops.serving.schemas import ChurnRequest as Request
 from mlops.serving.schemas import PredictionResponse as Response
+from mlops.serving.metrics import Observation
 from usecases.churn.schema import FEATURE_COLUMNS
 
 SUMMARY = "Predict churn"
@@ -28,3 +29,8 @@ def predict(model, req: Request, cfg: dict, model_name: str, version: str) -> Re
 def observe(resp: Response) -> tuple[str, float, int]:
     """(label, probability, prediction) for the churn_* Prometheus metrics and the drift prediction log."""
     return resp.label, resp.probability, resp.prediction
+
+
+def summarize(resp: Response) -> Observation:
+    """Per-use-case Grafana metrics (predictions_total / prediction_probability)."""
+    return Observation(label=resp.label, probability=resp.probability)

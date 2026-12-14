@@ -1,12 +1,15 @@
 {
   "uid": "mlops-overview",
-  "title": "MLOps - Churn overview",
+  "title": "MLOps - overview",
   "tags": [
     "mlops",
-    "churn"
+    "churn",
+    "fraud",
+    "forecast",
+    "recsys"
   ],
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "10s",
   "timezone": "browser",
@@ -15,25 +18,75 @@
     "to": "now"
   },
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "usecase",
+        "label": "Use case",
+        "type": "custom",
+        "query": "churn,fraud,forecast,recsys",
+        "current": {
+          "text": "churn",
+          "value": "churn",
+          "selected": true
+        },
+        "options": [
+          {
+            "text": "churn",
+            "value": "churn",
+            "selected": true
+          },
+          {
+            "text": "fraud",
+            "value": "fraud",
+            "selected": false
+          },
+          {
+            "text": "forecast",
+            "value": "forecast",
+            "selected": false
+          },
+          {
+            "text": "recsys",
+            "value": "recsys",
+            "selected": false
+          }
+        ],
+        "multi": false,
+        "includeAll": false,
+        "hide": 0
+      }
+    ]
   },
   "annotations": {
     "list": []
   },
   "panels": [
     {
+      "id": 100,
+      "type": "row",
+      "title": "API: /predict/$usecase",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
       "id": 1,
       "type": "stat",
       "title": "Requests / s",
-      "description": "",
+      "description": "Prediction requests per second for the selected use case.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
-        "w": 4,
+        "y": 1,
+        "w": 6,
         "h": 4
       },
       "targets": [
@@ -42,11 +95,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(api_requests_total[5m]))",
-          "legendFormat": "",
+          "expr": "sum(rate(api_requests_total{endpoint=\"/predict/$usecase\"}[5m])) or vector(0)",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ],
       "fieldConfig": {
@@ -84,15 +136,15 @@
       "id": 2,
       "type": "stat",
       "title": "5xx error rate",
-      "description": "Share of requests answered with 5xx over 5 minutes (alert above 5%).",
+      "description": "Share of prediction requests that failed on the server side.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 4,
-        "y": 0,
-        "w": 4,
+        "x": 6,
+        "y": 1,
+        "w": 6,
         "h": 4
       },
       "targets": [
@@ -101,11 +153,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(rate(api_requests_total{status=~\"5..\"}[5m])) or vector(0)) / sum(rate(api_requests_total[5m]))",
-          "legendFormat": "",
+          "expr": "(sum(rate(api_requests_total{endpoint=\"/predict/$usecase\",status=~\"5..\"}[5m])) or vector(0)) / sum(rate(api_requests_total{endpoint=\"/predict/$usecase\"}[5m]))",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ],
       "fieldConfig": {
@@ -150,16 +201,16 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "p95 latency /predict/churn",
-      "description": "Alert above 500 ms.",
+      "title": "p95 latency",
+      "description": "95th percentile latency of /predict/$usecase over 5 minutes.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
-        "y": 0,
-        "w": 4,
+        "x": 12,
+        "y": 1,
+        "w": 6,
         "h": 4
       },
       "targets": [
@@ -168,11 +219,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/churn\"}[5m])))",
-          "legendFormat": "",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/$usecase\"}[5m])))",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ],
       "fieldConfig": {
@@ -215,77 +265,18 @@
       }
     },
     {
-      "id": 4,
-      "type": "stat",
-      "title": "Predicted churn share",
-      "description": "Share of predictions labelled churn in the selected time range.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(churn_predictions_total{label=\"churn\"}[$__range])) / sum(increase(churn_predictions_total[$__range]))",
-          "legendFormat": "",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none"
-      }
-    },
-    {
       "id": 5,
       "type": "stat",
       "title": "Serving model version",
-      "description": "Registry version behind the `production` alias, as last seen by the API (updated on /ready and /predict).",
+      "description": "Registry version behind the `production` alias of $usecase, as last seen by the API.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
-        "y": 0,
-        "w": 4,
+        "x": 18,
+        "y": 1,
+        "w": 6,
         "h": 4
       },
       "targets": [
@@ -294,9 +285,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (version) (model_version_info)",
-          "legendFormat": "v{{version}}",
+          "expr": "max by (version) (model_version_info{model=\"$usecase\"})",
           "refId": "A",
+          "legendFormat": "v{{version}}",
           "instant": true,
           "range": false
         }
@@ -332,19 +323,446 @@
       }
     },
     {
-      "id": 6,
-      "type": "stat",
-      "title": "Data drift",
-      "description": "SIMULATED: comes from the replay script / drift check, not from real customers.",
+      "id": 7,
+      "type": "timeseries",
+      "title": "Requests / s by status",
+      "description": "Prediction requests per second, split by HTTP status.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 20,
-        "y": 0,
-        "w": 4,
-        "h": 4
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (status) (rate(api_requests_total{endpoint=\"/predict/$usecase\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Latency",
+      "description": "p95 and p50 latency of /predict/$usecase.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/$usecase\"}[$__rate_interval])))",
+          "refId": "A",
+          "legendFormat": "p95"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/$usecase\"}[$__rate_interval])))",
+          "refId": "B",
+          "legendFormat": "p50"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Predictions: $usecase",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Outcome mix",
+      "description": "Share of predictions per outcome in the selected range: churn / no_churn, fraud / legit, known_user / cold_start (recsys: unknown users get the popularity fallback). Forecast has one label.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (label) (increase(predictions_total{usecase=\"$usecase\"}[$__range])) / scalar(sum(increase(predictions_total{usecase=\"$usecase\"}[$__range])))",
+          "refId": "A",
+          "legendFormat": "{{label}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Predictions / s by outcome",
+      "description": "A sudden change in the mix without a model change usually means the input data moved.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 13,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (label) (rate(predictions_total{usecase=\"$usecase\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{label}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "heatmap",
+      "title": "Predicted probability distribution",
+      "description": "Classifiers only (churn, fraud): probability of the positive class, bucket width 0.1. Empty for forecast and recsys.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (le) (increase(prediction_probability_bucket{usecase=\"$usecase\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{le}}",
+          "format": "heatmap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "calculate": false,
+        "yAxis": {
+          "axisPlacement": "left",
+          "min": 0,
+          "max": 1
+        },
+        "color": {
+          "mode": "scheme",
+          "scheme": "Blues",
+          "fill": "dark-blue",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "cellGap": 1,
+        "legend": {
+          "show": true
+        },
+        "tooltip": {
+          "show": true,
+          "yHistogram": false
+        },
+        "rowsFrame": {
+          "layout": "auto"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "heatmap",
+      "title": "Forecast value distribution",
+      "description": "Regression only (forecast): units sold per forecast day. Empty for the other use cases.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (le) (increase(prediction_value_bucket{usecase=\"$usecase\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{le}}",
+          "format": "heatmap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "calculate": false,
+        "yAxis": {
+          "axisPlacement": "left"
+        },
+        "color": {
+          "mode": "scheme",
+          "scheme": "Blues",
+          "fill": "dark-blue",
+          "scale": "exponential",
+          "exponent": 0.5,
+          "steps": 64,
+          "reverse": false
+        },
+        "cellGap": 1,
+        "legend": {
+          "show": true
+        },
+        "tooltip": {
+          "show": true,
+          "yHistogram": false
+        },
+        "rowsFrame": {
+          "layout": "auto"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Quality gate: latest results ($usecase)",
+      "description": "Read from the MLflow database: tags set by `mlops.registry.promote` on each candidate of $usecase.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mlflow-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mlflow-pg"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT mv.version AS \"version\", g.value AS \"gate\", COALESCE(r.value, '') AS \"reasons\", to_timestamp(mv.creation_time / 1000) AS \"created\" FROM model_versions mv JOIN model_version_tags g ON g.name = mv.name AND g.version = mv.version AND g.key = 'gate' LEFT JOIN model_version_tags r ON r.name = mv.name AND r.version = mv.version AND r.key = 'gate_reasons' WHERE mv.name = '$usecase' ORDER BY mv.version DESC LIMIT 5",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gate"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "accepted": {
+                        "color": "green",
+                        "text": "accepted"
+                      },
+                      "rejected": {
+                        "color": "red",
+                        "text": "rejected"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Model quality: churn only (drift and delayed labels are monitored for churn only)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Data drift (churn)",
+      "description": "1 = drift detected on the last requests vs the training data.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 6,
+        "h": 8
       },
       "targets": [
         {
@@ -416,243 +834,18 @@
       }
     },
     {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Requests / s by status",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (status) (rate(api_requests_total[$__rate_interval]))",
-          "legendFormat": "{{status}}",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Latency /predict/churn",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/churn\"}[$__rate_interval])))",
-          "legendFormat": "p95",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(api_request_duration_seconds_bucket{endpoint=\"/predict/churn\"}[$__rate_interval])))",
-          "legendFormat": "p50",
-          "refId": "B",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Predicted churn share over time",
-      "description": "A sudden shift here without a model change usually means the input data moved.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 12,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(rate(churn_predictions_total{label=\"churn\"}[5m])) / sum(rate(churn_predictions_total[5m]))",
-          "legendFormat": "churn share",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "min": 0,
-          "max": 1
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 10,
-      "type": "heatmap",
-      "title": "Predicted probability distribution",
-      "description": "Distribution of churn probabilities returned by the API (bucket width 0.1).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 12,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (le) (increase(churn_probability_bucket[$__rate_interval]))",
-          "legendFormat": "{{le}}",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "format": "heatmap"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "calculate": false,
-        "yAxis": {
-          "axisPlacement": "left",
-          "min": 0,
-          "max": 1
-        },
-        "color": {
-          "mode": "scheme",
-          "scheme": "Blues",
-          "fill": "dark-blue",
-          "scale": "exponential",
-          "exponent": 0.5,
-          "steps": 64,
-          "reverse": false
-        },
-        "cellGap": 1,
-        "legend": {
-          "show": true
-        },
-        "tooltip": {
-          "show": true,
-          "yHistogram": false
-        },
-        "rowsFrame": {
-          "layout": "auto"
-        }
-      }
-    },
-    {
       "id": 11,
       "type": "timeseries",
-      "title": "Data drift share (simulated)",
-      "description": "SIMULATED: comes from the replay script / drift check, not from real customers.",
+      "title": "Data drift share (churn)",
+      "description": "Share of features that drifted, computed by monitoring_dag from the API prediction log.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 20,
-        "w": 8,
+        "x": 6,
+        "y": 37,
+        "w": 9,
         "h": 8
       },
       "targets": [
@@ -706,16 +899,16 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Model recall / AUC on replay (simulated)",
-      "description": "SIMULATED: comes from the replay script / drift check, not from real customers.",
+      "title": "Model recall / AUC (churn)",
+      "description": "From delayed labels sent to POST /feedback/churn, joined on X-Request-ID.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
-        "y": 20,
-        "w": 8,
+        "x": 15,
+        "y": 37,
+        "w": 9,
         "h": 8
       },
       "targets": [
@@ -763,76 +956,6 @@
         "tooltip": {
           "mode": "multi"
         }
-      }
-    },
-    {
-      "id": 13,
-      "type": "table",
-      "title": "Quality gate: latest results",
-      "description": "Read from the MLflow database: tags set by `mlops.registry.promote` on each candidate.",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "mlflow-pg"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 20,
-        "w": 8,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "mlflow-pg"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT mv.version AS \"version\", g.value AS \"gate\", COALESCE(r.value, '') AS \"reasons\", to_timestamp(mv.creation_time / 1000) AS \"created\" FROM model_versions mv JOIN model_version_tags g ON g.name = mv.name AND g.version = mv.version AND g.key = 'gate' LEFT JOIN model_version_tags r ON r.name = mv.name AND r.version = mv.version AND r.key = 'gate_reasons' WHERE mv.name = 'churn' ORDER BY mv.version DESC LIMIT 5",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "gate"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "accepted": {
-                        "color": "green",
-                        "text": "accepted"
-                      },
-                      "rejected": {
-                        "color": "red",
-                        "text": "rejected"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
       }
     }
   ]

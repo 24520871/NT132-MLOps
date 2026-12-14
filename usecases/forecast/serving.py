@@ -4,6 +4,8 @@ import datetime as dt
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
+from mlops.serving.metrics import Observation
+
 from usecases.forecast.schema import FEATURE_COLUMNS, N_ITEMS, N_STORES
 
 SUMMARY = "Forecast daily unit sales for a store and item"
@@ -49,3 +51,8 @@ def predict(model, req: Request, cfg: dict, model_name: str, version: str) -> Re
         model_name=model_name,
         model_version=version,
     )
+
+
+def summarize(resp: Response) -> Observation:
+    """Per-use-case Grafana metrics: one request, every forecast day's units in prediction_value."""
+    return Observation(label="forecast", values=tuple(f.sales for f in resp.forecasts))

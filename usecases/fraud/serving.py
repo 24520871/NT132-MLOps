@@ -4,6 +4,8 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from mlops.serving.metrics import Observation
+
 from usecases.fraud.schema import FEATURE_COLUMNS, PCA_COLUMNS
 
 SUMMARY = "Predict whether a card transaction is fraud"
@@ -48,3 +50,8 @@ def predict(model, req, cfg: dict, model_name: str, version: str) -> Response:
         model_name=model_name,
         model_version=version,
     )
+
+
+def summarize(resp: Response) -> Observation:
+    """Per-use-case Grafana metrics: fraud/legit count and the fraud probability."""
+    return Observation(label=resp.label, probability=resp.probability)

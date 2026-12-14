@@ -126,4 +126,7 @@ Gate 1 đọc luật `min_<metric>`, `max_<metric>`, `max_<metric>_drop_vs_produ
 cho mọi metric (`quality_gate.py`); Gate 2, data check và API nạp module của use case theo tên; thêm stage
 `bootstrap` cho model production đầu tiên (Gate 2 cần baseline nên use case mới không thể lên production bằng Gate 2).
 
-Chưa tổng quát hóa (vẫn chỉ cho churn): metric Prometheus `churn_*`, prediction log và drift/retrain (Stage H/I).
+Grafana (2026-12-14): dashboard "MLOps - overview" có ô chọn use case; cả 4 use case có panel API (request, lỗi, độ trễ, version) và panel dự đoán (fraud/legit, phân bố xác suất, phân bố doanh số dự báo, tỷ lệ cold start của recsys).
+Vẫn chỉ cho churn: prediction log, drift, recall/AUC, rollback và retrain tự động (Stage H/I).
+
+Kiểm tra lại 2026-12-14 (train lại trên local từ dữ liệu thật): recsys và forecast trùng từng chữ số với bảng trên; fraud XGBoost PR-AUC 0.8822 (lệch nhẹ do XGBoost), recall/precision trùng. Cả 3 qua Gate 1 và bootstrap.

@@ -137,7 +137,7 @@ aws ecr get-login-password --region ap-southeast-2 | docker login --username AWS
 docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d --no-build
 docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml ps
 ```
-5. (laptop) Tunnel and browse `http://localhost:3000` (dashboard "MLOps - Churn overview") and `http://localhost:9090/targets`:
+5. (laptop) Tunnel and browse `http://localhost:3000` (dashboard "MLOps - overview", pick the use case at the top) and `http://localhost:9090/targets`:
 ```powershell
 ssh -i $HOME\.ssh\mlops-key.pem -L 3000:localhost:3000 -L 9090:localhost:9090 ubuntu@<EC2_PUBLIC_IP>
 ```

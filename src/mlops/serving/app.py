@@ -66,6 +66,7 @@ def _add_predict_route(
 ) -> None:
     adapter = svc.adapter
     observe = getattr(adapter, "observe", None)  # optional: feeds the churn_* metrics + drift log
+    summarize = getattr(adapter, "summarize", None)  # optional: per-use-case metrics for Grafana
 
     def predict(req, x_request_id=None):
         model, version = _model_or_503(svc)
@@ -77,6 +78,8 @@ def _add_predict_route(
             log.exception("prediction failed for %s", svc.name)
             raise HTTPException(status_code=500, detail="Prediction failed; see server logs.") from exc
         metrics.set_model(svc.router.model_name, version)
+        if summarize is not None:
+            metrics.observe_usecase(svc.name, summarize(resp))
         if observe is not None:
             label, probability, prediction = observe(resp)
             metrics.observe_prediction(label, probability)
