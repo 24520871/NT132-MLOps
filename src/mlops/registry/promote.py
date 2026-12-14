@@ -15,6 +15,7 @@ import mlflow.sklearn
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
+from mlops import notify
 from mlops.config import load_config, tracking_uri
 from mlops.training.evaluate import task_of
 from mlops.training.quality_gate import UNIT_METRICS, GateDecision, evaluate_gate, required_metrics
@@ -486,6 +487,30 @@ def _run_stage(usecase: str, stage: str) -> PromotionResult:
     return promote_staging(cfg["model_name"])
 
 
+
+def _notify_result(usecase: str, stage: str, result: PromotionResult) -> None:
+    """E-mail the outcomes a person acts on. Gate 1 accepted is silent: the Gate 2 e-mail follows."""
+    v = f"{usecase} v{result.version}"
+    reasons = "\n".join(f"- {r}" for r in result.decision.reasons)
+    accepted = result.decision.accepted
+    if stage == "gate1" and not accepted:
+        notify.send(f"{v} rejected by Gate 1", f"Production is unchanged.\n\nReasons:\n{reasons}")
+    elif stage == "gate2" and accepted:
+        notify.send(
+            f"{v} is waiting for approval",
+            f"{v} passed Gate 1 and Gate 2 and is on the 'staging' alias. Production is unchanged.\n\n"
+            f"Gate 2:\n{reasons}\n\nReview it in MLflow (compare with production), then in Airflow trigger "
+            f'promote_dag with {{"usecase": "{usecase}"}} to serve it.',
+        )
+    elif stage == "gate2":
+        notify.send(f"{v} rejected by Gate 2", f"Production is unchanged.\n\nReasons:\n{reasons}")
+    elif stage in ("promote", "bootstrap") and accepted:
+        before = f" (previous: v{result.previous_production})" if result.previous_production else ""
+        notify.send(f"{v} is now in production", f"{v} was promoted{before}; the API reloads it.\n\n{reasons}")
+    elif stage in ("promote", "bootstrap"):
+        notify.send(f"{v} promotion refused", f"Production is unchanged.\n\nReasons:\n{reasons}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run a model quality gate or guarded promotion")
     parser.add_argument("usecase", help="e.g. churn")
@@ -509,6 +534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     print(f"{args.stage} v{result.version}: {result.decision.summary()}")
+    _notify_result(args.usecase, args.stage, result)
     if result.observations:
         print(f"informational observations: {json.dumps(result.observations, sort_keys=True)}")
     return 0 if result.decision.accepted else 1

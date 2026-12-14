@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 import httpx
 
 from mlops.config import load_config, tracking_uri
+from mlops import notify
 
 log = logging.getLogger(__name__)
 
@@ -276,6 +277,12 @@ def main() -> None:
             sort_keys=True,
         )
     )
+    if decision.should_retrain:
+        notify.send(
+            f"{config['model_name']} retraining triggered",
+            f"Reason: {decision.reason}\nValues: {json.dumps(decision.metric_values, sort_keys=True)}\n\n"
+            "training_dag will leave the new model on 'staging'; you get another e-mail when it waits for approval.",
+        )
 
 
 if __name__ == "__main__":

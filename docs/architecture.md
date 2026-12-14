@@ -45,6 +45,7 @@ flowchart LR
 | Drift | SciPy (KS cho cột số, chi-square cho cột phân loại) trên prediction log thật của API (churn) | `src/mlops/monitoring/` |
 | DVC | Version dữ liệu (`data/raw/*.dvc`) | `data/` |
 | GitHub Actions | CI mỗi PR; CD sau CI xanh trên `main` | `.github/workflows/` |
+| Thông báo email | Gmail SMTP: gate từ chối, model chờ duyệt, đã promote, rollback (hoặc rollback bị chặn), retrain, task lỗi | `src/mlops/notify.py` |
 
 Bảo mật: Airflow, MLflow, Grafana, Prometheus chỉ nghe trên `127.0.0.1` của EC2, xem qua SSH tunnel. Không có AWS key lâu dài:
 GitHub dùng OIDC, EC2 dùng instance role (S3, ECR read, SSM).

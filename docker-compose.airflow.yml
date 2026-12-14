@@ -24,6 +24,10 @@ x-airflow: &airflow
     MLFLOW_ARTIFACT_ROOT: /mlartifacts
     API_URL: http://api:8000
     ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    # E-mail notifications (mlops.notify); all empty = only logged
+    NOTIFY_SMTP_USER: ${NOTIFY_SMTP_USER:-}
+    NOTIFY_SMTP_PASSWORD: ${NOTIFY_SMTP_PASSWORD:-}
+    NOTIFY_EMAIL_TO: ${NOTIFY_EMAIL_TO:-}
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - airflowlogs:/opt/airflow/logs

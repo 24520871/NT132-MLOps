@@ -215,6 +215,15 @@ Demo traffic sent inside the stack (1338 real held-out rows per endpoint, all 20
 (fraud 135 / legit 1203, cold_start 259 / known_user 1079, ...) and `model_version_info` for all four. RAM 4.6 GB of 7.6 GB, swap unused.
 Note: a script sent through SSM as stdin is eaten by the first `docker compose exec`; write it to a file and run `bash file </dev/null`.
 
+### F11. E-mail notifications
+1. (browser, once) Sender Gmail (a separate project account is safer): turn on 2-step verification, create an App Password at
+   https://myaccount.google.com/apppasswords.
+2. Add to `.env` on the laptop and on the instance (never commit): `NOTIFY_SMTP_USER`, `NOTIFY_SMTP_PASSWORD`, `NOTIFY_EMAIL_TO`.
+3. Recreate the Airflow containers so they see the new variables (`up -d` with the five files), then send a test mail:
+   `docker compose $F exec airflow-scheduler bash -c '$MLOPS_PYTHON -m mlops.notify "test" "hello"'`.
+Events: Gate 1/2 rejected, model waiting for approval, promoted / promotion refused, automatic rollback,
+rollback needed but blocked, retraining triggered, any failed task. Revoke by deleting the App Password.
+
 ## Airflow (Stage G) — local, docker compose overlay
 Local run (Docker Desktop). On EC2 see F9 above. Setup details: section "Local Airflow (Stage G infrastructure)" below.
 1. Add to `.env` (see `.env.example`): `AIRFLOW_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY` (your own values).

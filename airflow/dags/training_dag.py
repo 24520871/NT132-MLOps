@@ -14,12 +14,24 @@ Trigger manually, optionally for another use case:  airflow dags trigger trainin
 The first model of a use case has no production baseline: Gate 2 is skipped; promote it once with
 `mlops.registry.promote <usecase> --stage bootstrap`.
 """
+import os
+import subprocess
 from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
 
 REJECTED = 1  # a rejected gate is skipped, and all downstream tasks require all_success
+
+
+def _notify_failure(context) -> None:
+    """on_failure_callback: e-mail through the ML venv's `mlops.notify` (this file imports nothing from mlops)."""
+    ti = context["task_instance"]
+    subprocess.run(
+        [os.environ.get("MLOPS_PYTHON", "python"), "-m", "mlops.notify", f"{ti.dag_id}.{ti.task_id} failed",
+         f"Run {ti.run_id}, try {ti.try_number}.\nLog: {ti.log_url}"],
+        timeout=60, check=False,
+    )
 
 with DAG(
     dag_id="training_dag",
@@ -29,7 +41,7 @@ with DAG(
     catchup=False,
     max_active_runs=1,
     params={"usecase": "churn"},
-    default_args={"retries": 0, "execution_timeout": timedelta(minutes=30)},
+    default_args={"on_failure_callback": _notify_failure, "retries": 0, "execution_timeout": timedelta(minutes=30)},
     tags=["mlops", "training"],
 ) as dag:
     validate_data = BashOperator(
