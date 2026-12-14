@@ -79,7 +79,7 @@ jobs:
 
           bag = DagBag(dag_folder="airflow/dags", include_examples=False)
           assert not bag.import_errors, bag.import_errors
-          expected = {"ingest_dag", "training_dag", "monitoring_dag"}
+          expected = {"ingest_dag", "training_dag", "monitoring_dag", "promote_dag"}
           missing = expected - set(bag.dag_ids)
           assert not missing, f"DAGs not found: {missing}"
           print("OK:", sorted(bag.dag_ids))

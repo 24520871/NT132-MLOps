@@ -1,4 +1,7 @@
-"""Training pipeline: validate -> train -> Gate 1 -> Gate 2 -> promote -> API reload.
+"""Training pipeline: validate -> train -> Gate 1 (staging) -> Gate 2. Promotion to production is manual.
+
+The run ends with the new model on the `staging` alias, Gate 2 tags set on it. A person reviews it (MLflow tags,
+Grafana "Quality gate" table) and promotes it with `promote_dag` (decided 2026-12-14). Automatic rollback stays.
 
 Every step runs the platform's own CLI inside the separate `mlops-venv` of the Airflow image ($MLOPS_PYTHON),
 so Airflow's dependencies never clash with scikit-learn / xgboost / mlflow. Nothing from `mlops` is imported here.
@@ -8,6 +11,8 @@ A gate rejection is a normal outcome, not a failure: the promote CLI exits 1, th
 and any crash fail the task.
 
 Trigger manually, optionally for another use case:  airflow dags trigger training_dag --conf '{"usecase": "churn"}'
+The first model of a use case has no production baseline: Gate 2 is skipped; promote it once with
+`mlops.registry.promote <usecase> --stage bootstrap`.
 """
 from datetime import datetime, timedelta
 
@@ -18,8 +23,8 @@ REJECTED = 1  # a rejected gate is skipped, and all downstream tasks require all
 
 with DAG(
     dag_id="training_dag",
-    description="validate -> train -> Gate 1 (staging) -> Gate 2 -> production promotion",
-    schedule=None,  # manual for now; Stage I triggers it from drift / performance decay
+    description="validate -> train -> Gate 1 (staging) -> Gate 2; then promote by hand with promote_dag",
+    schedule=None,  # by hand, or by monitoring_dag on drift / performance decay
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
@@ -46,16 +51,5 @@ with DAG(
         bash_command="$MLOPS_PYTHON -m mlops.registry.promote {{ params.usecase }} --stage gate2",
         skip_on_exit_code=REJECTED,
     )
-    promote_production = BashOperator(
-        task_id="promote_production",
-        bash_command="$MLOPS_PYTHON -m mlops.registry.promote {{ params.usecase }} --stage promote",
-        skip_on_exit_code=REJECTED,
-    )
-    reload_api = BashOperator(
-        task_id="reload_api",
-        bash_command="$MLOPS_PYTHON -m mlops.serving.reload_client",
-        retries=2,
-        retry_delay=timedelta(seconds=30),
-    )
 
-    validate_data >> train >> gate1_staging >> gate2_production >> promote_production >> reload_api
+    validate_data >> train >> gate1_staging >> gate2_production

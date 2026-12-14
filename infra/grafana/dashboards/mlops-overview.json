@@ -669,8 +669,8 @@
     {
       "id": 13,
       "type": "table",
-      "title": "Quality gate: latest results ($usecase)",
-      "description": "Read from the MLflow database: tags set by `mlops.registry.promote` on each candidate of $usecase.",
+      "title": "Quality gate and approval ($usecase)",
+      "description": "Read from the MLflow database. gate = Gate 1, gate2 = Gate 2 (tags set by `mlops.registry.promote`). A version on `staging` with gate2 accepted is waiting for manual approval: trigger `promote_dag` in Airflow.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "mlflow-pg"
@@ -690,7 +690,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT mv.version AS \"version\", g.value AS \"gate\", COALESCE(r.value, '') AS \"reasons\", to_timestamp(mv.creation_time / 1000) AS \"created\" FROM model_versions mv JOIN model_version_tags g ON g.name = mv.name AND g.version = mv.version AND g.key = 'gate' LEFT JOIN model_version_tags r ON r.name = mv.name AND r.version = mv.version AND r.key = 'gate_reasons' WHERE mv.name = '$usecase' ORDER BY mv.version DESC LIMIT 5",
+          "rawSql": "SELECT mv.version AS \"version\", COALESCE(a.aliases, '') AS \"aliases\", g.value AS \"gate\", COALESCE(g2.value, '') AS \"gate2\", COALESCE(r.value, '') || CASE WHEN r2.value IS NOT NULL THEN ' | ' || r2.value ELSE '' END AS \"reasons\", to_timestamp(mv.creation_time / 1000) AS \"created\" FROM model_versions mv JOIN model_version_tags g ON g.name = mv.name AND g.version = mv.version AND g.key = 'gate' LEFT JOIN model_version_tags g2 ON g2.name = mv.name AND g2.version = mv.version AND g2.key = 'gate2' LEFT JOIN model_version_tags r ON r.name = mv.name AND r.version = mv.version AND r.key = 'gate_reasons' LEFT JOIN model_version_tags r2 ON r2.name = mv.name AND r2.version = mv.version AND r2.key = 'gate2_reasons' LEFT JOIN (SELECT name, version, string_agg(alias, ', ' ORDER BY alias) AS aliases FROM registered_model_aliases GROUP BY name, version) a ON a.name = mv.name AND a.version = mv.version WHERE mv.name = '$usecase' ORDER BY mv.version DESC LIMIT 5",
           "refId": "A"
         }
       ],
@@ -701,6 +701,38 @@
             "matcher": {
               "id": "byName",
               "options": "gate"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "accepted": {
+                        "color": "green",
+                        "text": "accepted"
+                      },
+                      "rejected": {
+                        "color": "red",
+                        "text": "rejected"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gate2"
             },
             "properties": [
               {
