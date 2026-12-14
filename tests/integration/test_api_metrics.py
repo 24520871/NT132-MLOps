@@ -42,6 +42,8 @@ def test_prediction_updates_metrics(monitored):
     assert value(client, "churn_probability_count") == 1
     label = client.post("/predict/churn", json=SAMPLE).json()["label"]
     assert value(client, "churn_predictions_total", label=label) == 2
+    assert value(client, "predictions_total", usecase="churn", label=label) == 2
+    assert value(client, "prediction_probability_count", usecase="churn") == 2
     assert value(client, "model_version_info", model="churn", version="1") == 1
 
 

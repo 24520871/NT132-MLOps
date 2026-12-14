@@ -11,6 +11,7 @@ from mlops.data.check import validate_dataset
 from mlops.data.validation import DataValidationError
 from mlops.registry.promote import bootstrap_production, gate1_candidate
 from mlops.serving.app import create_app
+from tests.integration.test_api_metrics import value
 from mlops.training.runner import run_training
 from usecases.forecast import data
 from usecases.forecast.features import add_calendar
@@ -91,5 +92,7 @@ def test_train_bootstrap_and_serve(mlflow_store, forecast_cfg):
     assert all(f["sales"] >= 0 for f in body["forecasts"])
     assert body["total"] == pytest.approx(sum(f["sales"] for f in body["forecasts"]))
     assert body["model_version"] == trained.version
+    assert value(api, "predictions_total", usecase="forecast", label="forecast") == 1
+    assert value(api, "prediction_value_count", usecase="forecast") == 3  # one sample per forecast day
     assert api.post("/predict/forecast", json={"date": "2017-02-10", "store": 11, "item": 1}).status_code == 422
     assert api.post("/predict/forecast", json={"date": "nope", "store": 1, "item": 1}).status_code == 422

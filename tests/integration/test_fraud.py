@@ -21,6 +21,7 @@ from mlops.registry.promote import (
     promote_staging,
 )
 from mlops.serving.app import create_app
+from tests.integration.test_api_metrics import value
 from mlops.training.runner import run_training
 from usecases.fraud import data
 from usecases.fraud.model import build_models
@@ -113,6 +114,8 @@ def test_train_bootstrap_promote_and_serve(mlflow_store, fraud_cfg):
     assert body["label"] == ("fraud" if body["prediction"] else "legit")
     assert 0 <= body["probability"] <= 1 and body["model_version"] == second.version
     assert api.get("/ready/fraud").json()["model_version"] == second.version
+    assert value(api, "predictions_total", usecase="fraud", label=body["label"]) == 1
+    assert value(api, "prediction_probability_count", usecase="fraud") == 1
     assert api.post("/predict/fraud", json={**sample, "Amount": -1}).status_code == 422
     assert api.post("/predict/fraud", json={**sample, "extra": 1}).status_code == 422
     assert api.get("/ready/churn").status_code == 404

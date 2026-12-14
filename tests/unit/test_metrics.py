@@ -1,7 +1,7 @@
 """Metrics contract (docs/TASKS_DASHBOARD.md): names and labels the Grafana dashboard / alerts rely on."""
 from prometheus_client.parser import text_string_to_metric_families
 
-from mlops.serving.metrics import Metrics
+from mlops.serving.metrics import Metrics, Observation
 
 
 def samples(m: Metrics) -> dict[tuple[str, tuple], float]:
@@ -56,3 +56,19 @@ def test_model_version_info_is_tracked_per_model():
     m.set_model("churn", "2")
     served = {(dict(k[1])["model"], dict(k[1])["version"]) for k in samples(m) if k[0] == "model_version_info"}
     assert served == {("churn", "2"), ("fraud", "3")}
+
+
+def test_per_usecase_metrics():
+    m = Metrics()
+    m.observe_usecase("fraud", Observation("fraud", probability=0.91))
+    m.observe_usecase("fraud", Observation("legit", probability=0.02))
+    m.observe_usecase("forecast", Observation("forecast", values=(12.0, 55.0, 230.0)))
+    m.observe_usecase("recsys", Observation("cold_start"))
+    s = samples(m)
+    assert s[("predictions_total", (("label", "fraud"), ("usecase", "fraud")))] == 1
+    assert s[("predictions_total", (("label", "cold_start"), ("usecase", "recsys")))] == 1
+    assert s[("prediction_probability_count", (("usecase", "fraud"),))] == 2
+    assert s[("prediction_value_count", (("usecase", "forecast"),))] == 3
+    assert s[("prediction_value_bucket", (("le", "60.0"), ("usecase", "forecast")))] == 2  # 12 and 55
+    # a regression or a recommender adds no probability sample
+    assert ("prediction_probability_count", (("usecase", "recsys"),)) not in s
