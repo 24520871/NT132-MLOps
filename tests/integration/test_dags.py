@@ -52,6 +52,10 @@ def test_promote_dag_is_manual_and_fails_loudly():
     codes = [codes] if isinstance(codes, int) else list(codes or [])
     assert 1 not in codes and 2 not in codes
     assert "reload_api" in promote.downstream_task_ids
+    # every failed task e-mails a person (mlops.notify); training and monitoring share it
+    for dag_id in ("promote_dag", "training_dag", "monitoring_dag"):
+        d = DagBag(dag_folder=str(dag_folder), include_examples=False).get_dag(dag_id)
+        assert d.default_args.get("on_failure_callback") is not None, dag_id
 
 
 def test_monitoring_dag_computes_drift_before_the_rollback_check():

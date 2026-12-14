@@ -11,6 +11,8 @@ compute_drift writes the observed drift metrics from the API's prediction log; c
 when it fails (trigger_rule all_done), because error/latency rollback does not depend on drift.
 """
 import json
+import os
+import subprocess
 from datetime import datetime, timedelta
 
 from airflow import DAG
@@ -66,6 +68,16 @@ def _choose_retraining_path() -> str:
     return "no_retraining_needed"
 
 
+
+def _notify_failure(context) -> None:
+    """on_failure_callback: e-mail through the ML venv's `mlops.notify` (this file imports nothing from mlops)."""
+    ti = context["task_instance"]
+    subprocess.run(
+        [os.environ.get("MLOPS_PYTHON", "python"), "-m", "mlops.notify", f"{ti.dag_id}.{ti.task_id} failed",
+         f"Run {ti.run_id}, try {ti.try_number}.\nLog: {ti.log_url}"],
+        timeout=60, check=False,
+    )
+
 with DAG(
     dag_id="monitoring_dag",
     description="Evaluate real production metrics and request retraining when configured conditions are met",
@@ -73,7 +85,7 @@ with DAG(
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
-    default_args={"retries": 1, "retry_delay": timedelta(minutes=5)},
+    default_args={"on_failure_callback": _notify_failure, "retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["mlops", "monitoring"],
 ) as dag:
     # The next tasks read drift from Prometheus, which scrapes node-exporter's textfile every 15 s:
@@ -105,6 +117,7 @@ with DAG(
         task_id="alert_rollback_blocked",
         python_callable=_alert_rollback_blocked,
         retries=0,
+        on_failure_callback=None,  # auto_rollback already e-mailed this case
     )
     evaluate_metrics = BashOperator(
         task_id="evaluate_metrics",

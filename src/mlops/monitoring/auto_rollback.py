@@ -31,6 +31,7 @@ from mlops.monitoring.trigger_retrain import (
 )
 from mlops.registry.promote import PRODUCTION, PROMOTED_AT_TAG, _client, _version_by_alias
 from mlops.registry.rollback import ROLLED_BACK, RollbackError, rollback_model
+from mlops import notify
 
 log = logging.getLogger(__name__)
 
@@ -214,6 +215,19 @@ def main() -> None:
         log.error("Rollback decision could not be evaluated: %s", exc)
         sys.exit(2)
     print(json.dumps(outcome, sort_keys=True))
+    model = str(config["model_name"])
+    if outcome["action"] == "rolled_back":
+        notify.send(
+            f"{model} rolled back v{outcome['failed_version']} -> v{outcome['restored_version']}",
+            f"Automatic rollback. Reason: {outcome['reason']}\nThe API reloads the restored version.",
+        )
+    elif outcome["action"] == "alert_only":
+        notify.send(
+            f"{model} needs a rollback that could not be done",
+            f"Production v{outcome['failed_version']} is still served. {outcome['reason']}\n\n"
+            "A person must decide: keep it, train and approve a better model (promote_dag), "
+            "or stop serving this use case (SERVE_USECASES).",
+        )
 
 
 if __name__ == "__main__":
