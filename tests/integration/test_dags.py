@@ -20,21 +20,38 @@ def test_training_dag_validation_blocks_downstream_tasks():
     train = dag.get_task("train_evaluate")
     gate1 = dag.get_task("gate1_to_staging")
     gate2 = dag.get_task("gate2_check")
-    promote = dag.get_task("promote_production")
-    reload_api = dag.get_task("reload_api")
 
     assert "train_evaluate" in validate.downstream_task_ids
     assert train.trigger_rule == "all_success"
     assert "gate1_to_staging" in train.downstream_task_ids
-    assert gate1.trigger_rule == gate2.trigger_rule == promote.trigger_rule == "all_success"
+    assert gate1.trigger_rule == gate2.trigger_rule == "all_success"
     assert "gate2_check" in gate1.downstream_task_ids
-    assert "promote_production" in gate2.downstream_task_ids
-    assert "reload_api" in promote.downstream_task_ids
+    # promotion is manual (promote_dag): training ends at Gate 2 and never touches production
+    assert not gate2.downstream_task_ids
+    assert {t.task_id for t in dag.tasks} == {"validate_data", "train_evaluate", "gate1_to_staging", "gate2_check"}
     # Airflow 2.10 stores skip_on_exit_code as a list, older versions as the int that was passed in
     skip_codes = [[t.skip_on_exit_code] if isinstance(t.skip_on_exit_code, int) else list(t.skip_on_exit_code)
-                  for t in (gate1, gate2, promote)]
-    assert skip_codes == [[1], [1], [1]]
-    assert reload_api.trigger_rule == "all_success"
+                  for t in (gate1, gate2)]
+    assert skip_codes == [[1], [1]]
+
+
+def test_promote_dag_is_manual_and_fails_loudly():
+    try:
+        from airflow.models import DagBag
+    except (ImportError, ModuleNotFoundError):
+        pytest.skip("full Airflow installation is required for DAG import validation")
+
+    dag_folder = Path(__file__).resolve().parents[2] / "airflow" / "dags"
+    dag = DagBag(dag_folder=str(dag_folder), include_examples=False).get_dag("promote_dag")
+    assert dag is not None
+    assert dag.schedule_interval is None  # never on a timer
+    promote = dag.get_task("promote_production")
+    assert "--stage promote" in promote.bash_command
+    # a refused promotion must be red for the person who clicked, not silently skipped
+    codes = promote.skip_on_exit_code
+    codes = [codes] if isinstance(codes, int) else list(codes or [])
+    assert 1 not in codes and 2 not in codes
+    assert "reload_api" in promote.downstream_task_ids
 
 
 def test_monitoring_dag_computes_drift_before_the_rollback_check():

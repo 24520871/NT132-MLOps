@@ -183,12 +183,15 @@ docker stats --no-stream
 ```bash
 docker compose $F exec -T airflow-scheduler bash -c '$MLOPS_PYTHON -m usecases.churn.train && $MLOPS_PYTHON -m mlops.registry.promote churn --stage gate1 && $MLOPS_PYTHON -m mlops.registry.promote churn --stage bootstrap'
 ```
-5. (laptop) Tunnel to the Airflow UI (`:8080`, user `admin`), unpause and trigger `training_dag`; expect 6 green tasks and a new version on `production`:
+5. (laptop) Tunnel to the Airflow UI (`:8080`, user `admin`), unpause and trigger `training_dag`; expect 4 green tasks and a new version on `staging`.
+   Review it (MLflow tags, Grafana table "Quality gate and approval"), then trigger `promote_dag` with the same `{"usecase": ...}`
+   to move it to `production` and reload the API (manual approval, decided 2026-12-14; until 2026-12-14 training promoted on its own):
 ```powershell
 ssh -i $HOME\.ssh\mlops-key.pem -L 8080:localhost:8080 -L 3000:localhost:3000 ubuntu@<EC2_PUBLIC_IP>
 ```
 6. (laptop) Demo of the monitoring loop against the instance (real held-out customers + labels, inputs changed on purpose). Run `shifted`
-   first (retrain), `recall_drop` after (rollback), triggering `monitoring_dag` in the UI after each; keep `monitoring_dag` paused between demos:
+   first (retrain: the new model waits on `staging`; trigger `promote_dag` to serve it), `recall_drop` after (rollback, still automatic),
+   triggering `monitoring_dag` in the UI after each; keep `monitoring_dag` paused between demos:
 ```powershell
 .venv\Scripts\python -m scripts.demo_drift normal --api-url http://<EC2_PUBLIC_IP>:8000
 .venv\Scripts\python -m scripts.demo_drift shifted --api-url http://<EC2_PUBLIC_IP>:8000
@@ -197,13 +200,28 @@ ssh -i $HOME\.ssh\mlops-key.pem -L 8080:localhost:8080 -L 3000:localhost:3000 ub
    If `ADMIN_TOKEN` is set in the instance's `.env`, export the same value as `ADMIN_TOKEN` in the laptop shell first (the script sends it to `/feedback`).
 7. Stop the instance when done (F7).
 
+### F10. Serve fraud, forecast and recsys on EC2 (done 2026-12-14)
+Code and images arrive through CD; models, data and `.env` do not. One time per use case (all through SSM or SSH on the instance):
+1. Forecast only: the Kaggle file is not in git. Copy `data/raw/store_item_demand_train.csv` to the instance
+   (2026-12-14: through a temporary object `s3://<bucket>/tmp/`, `aws s3 cp` on the instance, then the object was deleted).
+2. `.env`: `SERVE_USECASES=churn,fraud,forecast,recsys`, then `up -d` with the five files (F9 step 3).
+3. Trigger `training_dag` with `{"usecase": "<name>"}`. The first run ends at `gate2_check` = skipped (no production baseline), so promote
+   the first model once from the scheduler container: `$MLOPS_PYTHON -m mlops.registry.promote <name> --stage bootstrap`, then `POST /admin/reload`.
+   Later runs stop after Gate 2 with the new model on `staging`; promote it by hand with `promote_dag`.
+4. Check `/ready/<name>`; Grafana "MLOps - overview": pick the use case at the top.
+
+Result 2026-12-14: `training_dag` green for fraud (66 s), recsys (37 s), forecast (54 s); bootstrap v1 for each; churn stays v3.
+Demo traffic sent inside the stack (1338 real held-out rows per endpoint, all 200): Prometheus had `predictions_total` per use case
+(fraud 135 / legit 1203, cold_start 259 / known_user 1079, ...) and `model_version_info` for all four. RAM 4.6 GB of 7.6 GB, swap unused.
+Note: a script sent through SSM as stdin is eaten by the first `docker compose exec`; write it to a file and run `bash file </dev/null`.
+
 ## Airflow (Stage G) — local, docker compose overlay
 Local run (Docker Desktop). On EC2 see F9 above. Setup details: section "Local Airflow (Stage G infrastructure)" below.
 1. Add to `.env` (see `.env.example`): `AIRFLOW_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY` (your own values).
 2. Start all three files together (the scheduler depends on `prometheus`): `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -f docker-compose.airflow.yml up -d --build` (first build installs the ML stack into the image's `mlops-venv`, several minutes).
 3. Open `http://localhost:8080` (user `admin`). DAGs are created paused: unpause `training_dag`, then "Trigger DAG" (optionally with config `{"usecase": "fraud"}`; default `churn`).
    CLI alternative: `docker exec nt132-mlops-airflow-scheduler-1 airflow dags trigger training_dag --conf '{"usecase": "fraud"}'`.
-4. Expected run: `validate_data` -> `train_evaluate` -> `gate1_to_staging` -> `gate2_check` -> `promote_production` -> `reload_api`, all green. In the MLflow UI the registered model gets a new version with `production`, the old one `previous_production`. A gate rejection shows the gate task and the ones after it as *skipped* (not failed) and production stays untouched; the reasons are tags on the model version (`gate_reasons`, `gate2_reasons`) and in the task log.
+4. Expected run: `validate_data` -> `train_evaluate` -> `gate1_to_staging` -> `gate2_check`, all green; the new version is on `staging`. Then trigger `promote_dag` (same config) by hand: `promote_production` -> `reload_api`; in the MLflow UI the new version gets `production`, the old one `previous_production`. `promote_dag` fails (red) if Gate 1/2 did not accept that staging version or production changed since Gate 2. A gate rejection shows the gate task and the ones after it as *skipped* (not failed) and production stays untouched; the reasons are tags on the model version (`gate_reasons`, `gate2_reasons`) and in the task log.
 5. `ingest_dag` (`@daily`) only validates the dataset.
 Notes
 - The DAG tasks call `$MLOPS_PYTHON` (separate venv in the Airflow image); the Airflow Python never imports scikit-learn/mlflow.

@@ -77,7 +77,8 @@ Use case **chưa có production** (lần đầu) không qua được Gate 2. Khi
    |                                                          |
    |  training_dag:                                           |
    |   validate_data -> train_evaluate -> gate1_to_staging    |
-   |     -> gate2_check -> promote_production -> reload_api   |
+   |     -> gate2_check            (dừng, model ở staging)    |
+   |  promote_dag (bấm tay): promote_production -> reload_api |
    |                                                          |
    |  mỗi task = BashOperator gọi  $MLOPS_PYTHON -m ...       |
    |                       |                                  |
@@ -103,7 +104,12 @@ Use case **chưa có production** (lần đầu) không qua được Gate 2. Khi
 | `train_evaluate` | `python -m usecases.<usecase>.train` | Train các model của use case, log MLflow, đăng ký model tốt nhất làm `candidate` |
 | `gate1_to_staging` | `python -m mlops.registry.promote <usecase> --stage gate1` | Gate 1 -> alias `staging` |
 | `gate2_check` | `python -m mlops.registry.promote <usecase> --stage gate2` | Gate 2, chỉ kiểm tra và ghi tag, chưa đổi alias |
-| `promote_production` | `python -m mlops.registry.promote <usecase> --stage promote` | Kiểm tra lại tag Gate 1/2 và mốc production, rồi đổi `production` / `previous_production` |
+
+**`promote_dag`** (chỉ chạy tay, quyết định 2026-12-14: đưa lên production phải có người duyệt; rollback vẫn tự động):
+
+| Task | Lệnh thực chạy | Làm gì |
+|---|---|---|
+| `promote_production` | `python -m mlops.registry.promote <usecase> --stage promote` | Kiểm tra lại tag Gate 1/2 và mốc production, rồi đổi `production` / `previous_production`. Bị từ chối thì task *failed* (đỏ) để người bấm thấy |
 | `reload_api` | `python -m mlops.serving.reload_client` | Báo API đọc lại alias `production` (retry 2 lần) |
 
 Điểm cần nhớ: **model bị gate từ chối không làm DAG "fail"**. CLI thoát với mã 1, task được đặt `skip_on_exit_code=1` nên hiện là *skipped* (cùng các task phía sau), production giữ nguyên. Mã 2 (không có gì để promote) và mọi lỗi khác vẫn là *failed*.
