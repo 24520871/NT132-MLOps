@@ -159,10 +159,11 @@ Datasets, models and real results: `docs/USECASES.md`.
 - [x] Recsys: MovieLens ml-latest-small (`data/raw/movielens/`); popularity vs PureSVD, precision@10; trained on real data, `recsys` v1 bootstrapped to production locally.
 - [x] Abstraction fixes: task-based evaluation + configurable selection metric; generic Gate 1 rules (`min_/max_<metric>`, `*_drop/_rise_vs_production`); Gate 2, data check and API load the use case by name; per-use-case `serving.py` adapters and `SERVE_USECASES`; `promote --stage bootstrap` for a use case's first production model.
 - [x] Grafana for all four (2026-12-14): adapters return an `Observation` from `summarize(resp)`; the API exports `predictions_total{usecase,label}`, `prediction_probability{usecase}` (classifiers) and `prediction_value{usecase}` (forecast). Dashboard "MLOps - overview" has a use-case selector: API row (rate, 5xx, latency, model version), predictions row (outcome mix, probability or forecast distribution, gate results), and a churn-only model-quality row. Previewed locally with real traffic on all four endpoints. On EC2 (2026-12-14, runbook F10): fraud, recsys, forecast trained by `training_dag` and bootstrapped, all four served, per-use-case metrics in Prometheus.
-- [ ] Still churn-only (accepted): prediction log, drift, recall/AUC, rollback and retrain trigger (Stage H/I scope). Gate thresholds for the new use cases are proposals for the team to confirm.
+- [ ] Still churn-only (accepted): prediction log, drift, recall/AUC, rollback and retrain trigger (Stage H/I scope). Gate thresholds of the new use cases confirmed as they are (2026-12-14).
 
 ## Stage L — Final evaluation and report
-- [ ] End-to-end demo script, API load test (latency), architecture diagram, finalize `docs/architecture.md`, `docs/runbook.md`, report/slides material. Tear down or stop AWS resources.
+- [x] `docs/architecture.md`: components, model lifecycle, use cases (2026-12-14).
+- [ ] (not needed: no written report) End-to-end demo script, API load test (latency), finalize, `docs/runbook.md`, report/slides material. Tear down or stop AWS resources.
 
 ## Milestones
 | Milestone | Stages | Result |
@@ -174,7 +175,7 @@ Datasets, models and real results: `docs/USECASES.md`.
 
 ## Open items needing the user
 - [x] Telco CSV placed in `data/raw/`
-- [ ] Confirm gate thresholds (default AUC >= 0.80, recall >= 0.60); Gate 2 and rollback thresholds are proposals (recall drop 0.05, latency 2x, 24 h window)
+- [x] Gate thresholds confirmed 2026-12-14, kept as they are (AUC >= 0.80, recall >= 0.60; rollback: recall drop 0.05, latency 2x, 24 h window; other use cases: values in their `config.yaml`)
 - [x] Decided 2026-11-15 (dashboard-first, no AWS yet): **order E -> H**, with **F deferred** (not dropped) and **G deferred** until after the dashboard works. Staging/Gate 2/rollback stay in G and I (not pulled forward). Drift runs as a script until Airflow exists. Task split for 3 people: `docs/TASKS_DASHBOARD.md`. Stage H tasks may start in parallel with E on code that needs no Docker (metrics, drift, replay); running Prometheus/Grafana needs E first.
 - [x] Decided 2026-11-12: add `staging` alias + Gate 2, automatic rollback, automatic checks only (plan/diagram updated; code in Stages G and I)
 - [x] Old synthetic `mlflow.db` deleted

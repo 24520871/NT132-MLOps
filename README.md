@@ -99,6 +99,8 @@ flowchart TD
 
 *Sơ đồ mô tả luồng logic dự kiến. Các kết nối, điều kiện kích hoạt và cơ chế triển khai cụ thể sẽ được hoàn thiện theo cấu hình thực tế của hệ thống.*
 
+Kiến trúc đã triển khai thật (thành phần trên EC2, vòng đời model với bước duyệt tay và rollback tự động): [docs/architecture.md](docs/architecture.md).
+
 ### 4.2. Các thành phần chính
 
 | Thành phần | Vai trò |
