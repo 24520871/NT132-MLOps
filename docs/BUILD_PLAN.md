@@ -123,7 +123,7 @@ Goal: training runs as an Airflow DAG instead of a manual command.
 
 - [x] Manual approval (2026-12-14): `training_dag` ends after Gate 2; a person promotes with `promote_dag` (fails red if the gates did not accept the staging version or production moved). Drift retraining therefore leaves the new model on `staging`. Automatic rollback unchanged. Grafana gate table shows Gate 1, Gate 2 and aliases (a `staging` version with gate2 accepted = waiting for approval). DAG tests pass in Airflow 2.10.5.
 
-- [x] E-mail notifications (2026-12-14, code + tests): `mlops.notify` (Gmail SMTP, App Password in `.env`: `NOTIFY_SMTP_USER`, `NOTIFY_SMTP_PASSWORD`, `NOTIFY_EMAIL_TO`; unset = log only, a send error never fails the caller). Sent on: Gate 1/2 rejection, model waiting for approval (Gate 2 accepted), promotion done/refused, automatic rollback, rollback needed but blocked (no `previous_production`), retraining triggered, any failed task (DAG `on_failure_callback`).
+- [x] E-mail notifications (2026-12-14, code + tests): `mlops.notify` (Gmail SMTP, App Password in `.env`: `NOTIFY_SMTP_USER`, `NOTIFY_SMTP_PASSWORD`, `NOTIFY_EMAIL_TO`; unset = log only, a send error never fails the caller). Sent on: Gate 1/2 rejection, model waiting for approval (Gate 2 accepted), promotion done/refused, automatic rollback, rollback needed but blocked (no `previous_production`), retraining triggered, any failed task (DAG `on_failure_callback`). Verified on EC2 2026-12-15 (runbook F11): test mail and the approval mail from `training_dag` arrived.
 
 ## Stage H — Monitoring
 - [x] API metrics (`serving/metrics.py`): request rate, latency, errors; prediction logging (`prediction_log.py`).

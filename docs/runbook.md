@@ -223,6 +223,9 @@ Note: a script sent through SSM as stdin is eaten by the first `docker compose e
    `docker compose $F exec airflow-scheduler bash -c '$MLOPS_PYTHON -m mlops.notify "test" "hello"'`.
 Events: Gate 1/2 rejected, model waiting for approval, promoted / promotion refused, automatic rollback,
 rollback needed but blocked, retraining triggered, any failed task. Revoke by deleting the App Password.
+Result 2026-12-15 on EC2 (`70e9a9c`): the three `NOTIFY_*` lines were copied into the instance's `.env` with `scp`
+(not through SSM, whose command history keeps parameters in plain text); test mail sent from the scheduler container;
+`training_dag` for churn sent "churn v7 is waiting for approval" after Gate 2 (v7 left on `staging`, production v6).
 
 ## Airflow (Stage G) — local, docker compose overlay
 Local run (Docker Desktop). On EC2 see F9 above. Setup details: section "Local Airflow (Stage G infrastructure)" below.
